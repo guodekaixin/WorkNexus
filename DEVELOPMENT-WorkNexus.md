@@ -1141,6 +1141,7 @@ git ls-files | grep -E '(^|/)(\.env|.*\.log|target/|dist/)' || echo "clean"
 |---|---|---|
 | W6-1 | 审计日志 + 提效看板 + traceId 全链路 | 跨范围读审计可查，traceId 串联 |
 | W6-2 | 容器化 + README + 接口文档 + MCP + 演示脚本 | `docker compose up` 起四服务，四条主线可演示 |
+| W6-3 | 下发/分享：`document_distribution` 表 + 状态机 + 方向校验 + accept/reject/revoke + 通知审计 | 下发→确认→只读查看→撤销全链路测试；40303 方向校验拒绝；第 4 条主线可演示 |
 
 ### 演示主线清单（四条）
 
@@ -1198,4 +1199,4 @@ git ls-files | grep -E '(^|/)(\.env|.*\.log|target/|dist/)' || echo "clean"
 
 ---
 
-*文档状态：v1.4 · 依据 DESIGN.md v1.4 设计定稿 · 下发/分享设计 D1-D4 已确认（工作单拆分待确认）*
+*文档状态：v1.5 · 依据 DESIGN.md v1.5 设计定稿 · 下发/分享设计 D1-D4 已确认，工作单并入 W6*
