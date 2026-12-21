@@ -1,0 +1,1067 @@
+# 知枢（WorkNexus）· 开发文档
+
+> **文档状态**：v1.0（依据 `DESIGN.md` v1.0 设计定稿编写，阶段 1-10 结论已全部落地为可执行方案）
+> **与设计文档的分工**：`DESIGN.md` 回答"是什么、为什么、决策结论"；本文回答"怎么落地"——模块划分、完整 DDL、实现伪代码、接口契约、开发顺序、工作单拆分与验收标准。
+> **技术栈基线**：Java 25 + Spring Boot 4.2（对齐你现有 eip-admin 环境，简历技能可直接迁移）。
+> **标记约定**：`【v1】` 最小可用必做；`【增强】` v1 跑通后做；`【开发时定】` 设计已定边界、具体值编码时确定（如工具入参 Schema、成本上限）。
+
+---
+
+## 0. 口径统一说明（重要）
+
+`DESIGN.md` 保留了 10 阶段问答的演进痕迹，其中若干正文表述停留在早期阶段。本文一律按**最终确认结论**编写，以下是需要对齐的口径：
+
+| 位置 | 陈旧表述 | 最终口径（本文采用） |
+|---|---|---|
+| 1.3 目标 | 关键字段 F1 ≥ 0.95、字段级召回率 | 核心指标 = **保真度**（原文片段→字段映射覆盖率），F1 不再作核心指标（阶段 6） |
+| 6 章 AI 矩阵 | 字段结构化抽取"关键字段+置信度"、难例纠错 Agent | **原始信息全量结构化重构、无损**；Agent 是**统一处理层**（重构+例外+任务识别三场景）（阶段 3/5） |
+| 8 章可靠性 | 幂等键去重、原文件与快照不可变留存 | **不存原文件、不去重**；快照只存 Prompt/输出文本（阶段 1） |
+| 8 章性能 | 结果缓存（同 hash + 同 schema 版本） | 缓存键改为 **document_id + Prompt/Schema 版本**，不按文件 hash（因不去重）（阶段 1） |
+| 10 章里程碑 | "抽取"字样 | 统一改为"重构"（阶段 3） |
+| 12 章简历简介 | "难例由 Agent 接管" | "Agent 统一处理（重构+例外补救+任务识别）"（阶段 5） |
+
+**另修正一处 DDL bug**：`DESIGN.md` 的 `category` 表出现两个 `sort` 列（重复定义会导致建表失败），本文 3.2 节已合并为一个。
+
+---
+
+## 1. 技术栈与工程环境
+
+### 1.1 选型表
+
+| 层次 | 选型 | 说明 |
+|---|---|---|
+| 语言/框架 | Java 25 + Spring Boot 4.2 | 对齐 eip-admin；Maven 管理 |
+| 持久层 | MyBatis-Plus + MySQL 8.4 | 数据范围拦截器注入范围条件（阶段 2） |
+| 缓存 | Redis 7 | 会话状态、结果缓存、令牌桶限流 |
+| 异步 | 应用内事件 + 线程池起步 | 量大再上 RabbitMQ（阶段 9） |
+| 对象存储 | MinIO | **只存 Prompt/输出文本快照**，不存原文件（阶段 1/3） |
+| 实时推送 | SSE（处理进度）+ WebSocket（消息/通知） | 阶段 8 |
+| AI 编排 | OpenAI 兼容网关直连 + Spring AI（可选） | 重构用大模型、分类用小模型（阶段 5） |
+| 向量库 | Qdrant | 经验库/相似文档检索（复用你已有基础） |
+| 可观测 | traceId + Prometheus/Grafana | 全链路串联（阶段 9） |
+| 部署 | Docker Compose | 起步 app/mysql/redis/minio 四服务（阶段 9） |
+
+> 【待验证】Spring AI / LangChain4j 对 Spring Boot 4.2 的兼容性。若踩坑，v1 直接用 HTTP 调用兼容网关，不引编排库。
+
+### 1.2 环境准备
+
+```bash
+# 确认 JDK 25（Boot 4.2 要求）
+java -version
+# which -a java  # 检查 PATH 解析顺序，Oracle javapath shim 可能遮蔽 JDK
+
+# 确认 Maven（完整路径，避开 git-bash 的 mvn shim 问题）
+C:/Program\ Files/Java/apache-maven-3.9.16/bin/mvn.cmd -version
+
+# 启动依赖服务（起步四服务）
+docker compose up -d mysql redis minio
+```
+
+**解说**：`java -version` 是排障高频点——改了 `JAVA_HOME` 不等于 `PATH` 里的 `java` 变了，用 `which -a java` 看解析顺序。Maven 用完整路径是因为 git-bash 下的 `mvn` shim 曾报 classworlds 错。app 与依赖服务分开起，便于本地热部署调试。
+
+---
+
+## 2. 工程结构与模块划分
+
+### 2.1 Maven 多模块（起步 5 个）
+
+```
+worknexus/
+├── worknexus-common/        # 统一响应、错误码、常量、工具、traceId 上下文
+├── worknexus-api/           # 启动入口、Controller、DTO、鉴权、SSE/WS 配置
+├── worknexus-domain/        # 领域层：状态机、实体、领域事件、权限判定
+├── worknexus-infra/         # 基础设施：MyBatis mapper、MinIO、Redis、Qdrant、模型网关
+├── worknexus-pipeline/      # 处理流水线：PARSE/RECONSTRUCT/VALIDATE/CLASSIFY + Agent 运行时
+└── worknexus-eval/          # 评测：标注集、保真度计算、回归跑批
+```
+
+**解说**：起步 5 个模块而非更多，把"处理流水线 + Agent"合在 `worknexus-pipeline`（它们是同一条主干，阶段 3/5 确认 LLM/Agent 是主干必经）。`domain` 放状态机和权限判定这类纯逻辑，便于单测。等某一步（如 OCR）成为瓶颈，再独立成模块。
+
+### 2.2 包结构约定（以 pipeline 为例）
+
+```
+worknexus-pipeline/src/main/java/com/worknexus/pipeline/
+├── state/        TaskStateMachine.java, TaskStatus.java        # 状态机
+├── stage/        ParseStage.java, ReconstructStage.java,
+│                 ValidateStage.java, ClassifyStage.java, ArchiveStage.java
+├── agent/        AgentRuntime.java, ToolRegistry.java,
+│                 tool/*.java                                   # 15 个工具实现
+├── llm/          ModelGateway.java, PromptVersionManager.java
+└── event/        DomainEventPublisher.java, listener/*.java
+```
+
+---
+
+## 3. 数据模型（完整可执行 DDL）
+
+> 全部表用 Flyway 管理版本。以下为 MySQL 8 语法，已修正 `DESIGN.md` 的 `category` 重复 `sort` 列问题。
+
+### 3.1 组织与权限
+
+```sql
+CREATE TABLE dept (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  parent_id BIGINT COMMENT '上级部门，顶级为 NULL',
+  name VARCHAR(64), sort INT,
+  KEY idx_parent (parent_id)
+);
+
+CREATE TABLE user (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  username VARCHAR(64) UNIQUE, real_name VARCHAR(64),
+  dept_id BIGINT, position_id BIGINT COMMENT '职位标记，关联 position',
+  phone VARCHAR(32), email VARCHAR(128),
+  phone_cipher VARBINARY(256) COMMENT 'AES 加密后的手机号（阶段 9）',
+  status VARCHAR(16) COMMENT 'ACTIVE/DISABLED',
+  created_at DATETIME, KEY idx_dept (dept_id)
+);
+
+CREATE TABLE role (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  parent_id BIGINT COMMENT '上级角色，顶级为 NULL',
+  code VARCHAR(32) UNIQUE, name VARCHAR(64),
+  data_scope VARCHAR(16) COMMENT 'SELF/DEPT/DEPT_TREE/ALL',
+  KEY idx_parent (parent_id)
+);
+
+CREATE TABLE user_role (user_id BIGINT, role_id BIGINT, PRIMARY KEY(user_id, role_id));
+
+CREATE TABLE permission (id BIGINT PRIMARY KEY AUTO_INCREMENT, code VARCHAR(64) UNIQUE, name VARCHAR(64));
+
+CREATE TABLE role_permission (
+  role_id BIGINT, permission_id BIGINT,
+  grant_type VARCHAR(16) COMMENT 'INHERITED/GRANTED/DENIED',
+  PRIMARY KEY(role_id, permission_id)
+);
+
+CREATE TABLE position (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  name VARCHAR(64) COMMENT '如「后端开发/部门主管」',
+  dept_id BIGINT, role_id BIGINT, created_by BIGINT,
+  KEY idx_dept (dept_id)
+);
+
+CREATE TABLE approval (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  apply_type VARCHAR(32) COMMENT 'ROLE/POSITION/DEPT',
+  applicant_id BIGINT COMMENT '申请人',
+  approver_id BIGINT COMMENT '审批人（上级或顶级）',
+  payload JSON COMMENT '申请内容',
+  status VARCHAR(16) COMMENT 'PENDING/APPROVED/REJECTED',
+  created_at DATETIME, handled_at DATETIME,
+  KEY idx_applicant (applicant_id, status), KEY idx_approver (approver_id, status)
+);
+```
+
+**解说**：`dept` 与 `role` 各自 `parent_id` 自关联形成**两棵独立的树**（阶段 2）——部门树管组织归属，角色树管权限分级。`role_permission.grant_type` 支撑"下级继承上级、上级可裁剪"（`INHERITED`/`GRANTED`/`DENIED`）。`user.phone_cipher` 是 AES 加密后的手机号（阶段 9：敏感字段加密存库 + 展示脱敏），明文 `phone` 展示时脱敏为 `138****5678`。`approval` 记录角色/职位/部门创建的申请-批准全过程。
+
+### 3.2 空间、资源与归档
+
+```sql
+CREATE TABLE workspace (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  type VARCHAR(16) COMMENT 'PERSONAL/DEPT',
+  owner_id BIGINT, dept_id BIGINT, name VARCHAR(128),
+  quota_bytes BIGINT DEFAULT 1073741824,
+  KEY idx_owner (owner_id, type)
+);
+
+-- 阶段 1：只存元数据，不存原文件、不做去重
+CREATE TABLE file_asset (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  workspace_id BIGINT, uploader_id BIGINT,
+  file_name VARCHAR(256), mime VARCHAR(64), size_bytes BIGINT,
+  sensitivity VARCHAR(16) DEFAULT 'NORMAL' COMMENT 'NORMAL/SENSITIVE/SECRET',
+  import_mode VARCHAR(16) COMMENT 'CLASSIFY_ONLY/FULL_PIPELINE',
+  created_at DATETIME
+);
+
+CREATE TABLE import_operation (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  operator_id BIGINT COMMENT '操作人',
+  file_name VARCHAR(256), mime VARCHAR(64), size_bytes BIGINT,
+  import_mode VARCHAR(16) COMMENT 'CLASSIFY_ONLY/FULL_PIPELINE',
+  result VARCHAR(16) COMMENT 'SUCCESS/FAILED',
+  trace_id VARCHAR(64), created_at DATETIME,
+  KEY idx_operator (operator_id, created_at)
+);
+
+CREATE TABLE document (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  file_asset_id BIGINT, workspace_id BIGINT,
+  doc_type VARCHAR(32), title VARCHAR(256),
+  biz_year INT, biz_dept_id BIGINT,
+  status VARCHAR(24) COMMENT 'PENDING/PROCESSING/ARCHIVED/FAILED',
+  category_id BIGINT, confidence DECIMAL(5,4),
+  created_at DATETIME, updated_at DATETIME,
+  KEY idx_ws_status (workspace_id, status)
+);
+
+CREATE TABLE data_record (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  document_id BIGINT, workspace_id BIGINT,
+  schema_code VARCHAR(64) COMMENT '数据模板编码',
+  payload JSON COMMENT '结构化结果，含「原文片段→字段」映射',
+  field_confidence JSON,
+  source_type VARCHAR(16) COMMENT 'UPLOAD_DOC/IMPORT_STRUCT/EXTRACTED',
+  category_id BIGINT, confidence DECIMAL(5,4),
+  version INT, is_latest TINYINT DEFAULT 1,
+  created_at DATETIME, KEY idx_schema (schema_code, is_latest)
+);
+
+-- 阶段 4：rule_expr 结构化条件表达式存 JSON；sort 唯一（已修正 DESIGN.md 重复列）
+CREATE TABLE category (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  parent_id BIGINT, name VARCHAR(64),
+  sort INT COMMENT '多规则命中时按此排序，取第一条',
+  rule_expr JSON COMMENT '如 {"and":[{"field":"doc_type","op":"==","value":"周报表"}]}',
+  auto_classify TINYINT DEFAULT 1,
+  KEY idx_parent (parent_id)
+);
+
+CREATE TABLE tag (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  name VARCHAR(64), type VARCHAR(32) COMMENT 'TIME/DEPT/PROJECT/SECRECY',
+  created_by BIGINT
+);
+
+CREATE TABLE doc_tag (
+  document_id BIGINT, tag_id BIGINT, PRIMARY KEY (document_id, tag_id)
+);
+
+CREATE TABLE archive_record (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  document_id BIGINT, data_record_id BIGINT,
+  category_id BIGINT, workspace_id BIGINT,
+  basis_type VARCHAR(16) COMMENT 'RULE/MODEL/HUMAN',
+  basis_ref VARCHAR(128) COMMENT '命中规则ID或模型理由+证据片段',
+  confidence DECIMAL(5,4), created_at DATETIME,
+  KEY idx_doc (document_id)
+);
+```
+
+**解说**：`file_asset`（导入元数据）→ `document`（解析后规范化文本与处理状态，非原文件）→ `data_record`（结构化字段）构成"文件→文档→数据"递进关系。直接导入 CSV/Excel/JSON 时**不建 document**，只建 `file_asset + data_record`（阶段 1）。`data_record.payload` 里带「原文片段→字段」映射，是保真度计算和 VALIDATE 覆盖检查的依据（阶段 5）。`category.sort` 是唯一列（DESIGN.md 里重复定义已修）。`archive_record.basis_ref` 保存分类依据，支撑"为什么归到这里"的可解释性。
+
+### 3.3 处理任务与 Agent 轨迹
+
+```sql
+CREATE TABLE process_task (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  document_id BIGINT, data_record_id BIGINT,
+  pipeline_code VARCHAR(64) COMMENT 'CLASSIFY_ONLY/FULL_PIPELINE',
+  status VARCHAR(24),
+  original_task_id BIGINT COMMENT '重试时指向原 FAILED task（阶段 3）',
+  retry_count INT DEFAULT 0,
+  trace_id VARCHAR(64), tokens INT DEFAULT 0, cost DECIMAL(10,4) DEFAULT 0,
+  started_at DATETIME, finished_at DATETIME, KEY idx_status (status)
+);
+
+CREATE TABLE task_step (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  task_id BIGINT, step_name VARCHAR(32), status VARCHAR(16),
+  input_digest TEXT, output_digest TEXT, duration_ms INT,
+  snapshot_key VARCHAR(256) COMMENT 'MinIO: 只存 Prompt/输出文本，不存原文件',
+  err_msg TEXT, created_at DATETIME,
+  KEY idx_task (task_id)
+);
+
+CREATE TABLE agent_run (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  task_id BIGINT,
+  trigger_reason VARCHAR(32) COMMENT 'RECONSTRUCT/EXCEPTION/TASK_DRAFT',
+  plan JSON, max_steps INT, used_steps INT,
+  status VARCHAR(16) COMMENT 'RUNNING/SUCCESS/ESCALATED/FAILED',
+  total_tokens INT, total_cost DECIMAL(10,4),
+  started_at DATETIME, finished_at DATETIME, KEY idx_task (task_id)
+);
+
+CREATE TABLE agent_step (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  run_id BIGINT, seq INT, thought TEXT,
+  tool_name VARCHAR(64), tool_args JSON, tool_result_digest TEXT,
+  duration_ms INT, created_at DATETIME, KEY idx_run (run_id, seq)
+);
+
+CREATE TABLE review_queue (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  document_id BIGINT, data_record_id BIGINT,
+  reason VARCHAR(32) COMMENT 'LOW_CONF/RULE_FAIL/CLASSIFY_UNCERTAIN/AGENT_FAIL',
+  assignee_id BIGINT, status VARCHAR(16),
+  human_payload JSON, corrected_category_id BIGINT,
+  created_at DATETIME, handled_at DATETIME, KEY idx_status (status)
+);
+```
+
+**解说**：`process_task.pipeline_code` 记录本次走哪条流水线；`original_task_id` 支撑"重试新建 task、原 task 保留 FAILED 终态"（阶段 3）。`task_step.snapshot_key` 仍指向 MinIO，但只存 Prompt/输出文本（阶段 1）。`agent_run.trigger_reason` 区分三类场景（阶段 5），`agent_step` 只记 thought/工具调用/结果摘要（trace 粒度，阶段 5）。
+
+### 3.4 任务协同
+
+```sql
+CREATE TABLE task_template (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  name VARCHAR(128),
+  items_json JSON COMMENT '[{key,title,描述模板,默认工期,责任人角色}]',
+  dept_id BIGINT, created_by BIGINT
+);
+
+CREATE TABLE task_book (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  template_id BIGINT, title VARCHAR(256),
+  period_start DATE, period_end DATE,
+  dept_id BIGINT, creator_id BIGINT,
+  status VARCHAR(16) COMMENT 'DRAFT/PUBLISHED/CLOSED',
+  published_at DATETIME, KEY idx_dept_period (dept_id, period_start)
+);
+
+CREATE TABLE task_item (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  task_book_id BIGINT, item_key VARCHAR(64),
+  title VARCHAR(256), description TEXT, sort INT, due_at DATETIME
+);
+
+CREATE TABLE task_assignment (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  task_book_id BIGINT, item_key VARCHAR(64),
+  assignee_id BIGINT, title VARCHAR(256), description TEXT, due_at DATETIME,
+  status VARCHAR(16) COMMENT 'TODO/DOING/DONE/BLOCKED',
+  progress INT DEFAULT 0, receipt_text TEXT, receipt_at DATETIME,
+  KEY idx_assignee (assignee_id, status)
+);
+
+CREATE TABLE task_receipt (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  assignment_id BIGINT, submitter_id BIGINT,
+  content TEXT, attachments JSON, created_at DATETIME,
+  KEY idx_assignment (assignment_id)
+);
+```
+
+**解说**：`task_template.items_json` 存任务项数组（阶段 7）。`task_book.status` 走 `DRAFT → PUBLISHED → CLOSED`。分发把模板任务项展开成多条 `task_assignment`（按人/岗位/部门三种，阶段 7）。`task_receipt` 存回执，`attachments` 是 JSON 数组引用 `file_asset`。
+
+### 3.5 沟通与通知
+
+```sql
+CREATE TABLE conversation (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  type VARCHAR(16) COMMENT 'TASK/DOC/REVIEW/DIRECT',
+  ref_id BIGINT COMMENT '关联 task_assignment/document/review_queue',
+  title VARCHAR(256), last_msg_at DATETIME,
+  KEY idx_ref (type, ref_id)
+);
+
+CREATE TABLE conversation_member (
+  conversation_id BIGINT, user_id BIGINT,
+  role VARCHAR(16) COMMENT 'OWNER/MEMBER',
+  last_read_msg_id BIGINT, PRIMARY KEY(conversation_id, user_id)
+);
+
+CREATE TABLE message (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  conversation_id BIGINT, sender_id BIGINT,
+  content TEXT, msg_type VARCHAR(16) COMMENT 'TEXT/FILE/SYSTEM',
+  file_asset_id BIGINT, created_at DATETIME,
+  KEY idx_conv (conversation_id, id)
+);
+
+CREATE TABLE attachment (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  message_id BIGINT, file_asset_id BIGINT, created_at DATETIME,
+  KEY idx_message (message_id)
+);
+
+CREATE TABLE notification (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  user_id BIGINT, type VARCHAR(32), title VARCHAR(256),
+  payload JSON, read_flag TINYINT DEFAULT 0, created_at DATETIME,
+  KEY idx_user_read (user_id, read_flag)
+);
+```
+
+**解说**：`conversation.type + ref_id` 实现"对象绑定会话"（决策一）——任务/文档/复核单各有会话线程，`DIRECT` 是直聊兜底。`conversation_member.last_read_msg_id` 是已读游标，未读数 = `count(id > last_read)`（阶段 8）。`message.msg_type=FILE` 时 `file_asset_id` 指向文件卡片（引用不重复上传）。
+
+### 3.6 审计与评测
+
+```sql
+CREATE TABLE audit_log (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  operator_id BIGINT, action VARCHAR(64),
+  target_type VARCHAR(32), target_id BIGINT,
+  data_scope VARCHAR(16), purpose VARCHAR(256) COMMENT '用途声明',
+  ip VARCHAR(64), trace_id VARCHAR(64), created_at DATETIME,
+  KEY idx_target (target_type, target_id), KEY idx_op (operator_id, created_at)
+);
+
+CREATE TABLE eval_dataset (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  doc_id BIGINT,
+  gold_payload JSON COMMENT 'gold 结构化结果',
+  gold_category_id BIGINT COMMENT 'gold 类目',
+  source VARCHAR(16) COMMENT '人工标注/人工复核回流',
+  is_holdout TINYINT DEFAULT 0 COMMENT '20% 保留集，不参与调参'
+);
+
+CREATE TABLE eval_run (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  prompt_version VARCHAR(32), model VARCHAR(64), dataset_size INT,
+  fidelity DECIMAL(5,4) COMMENT '保真度（核心指标）',
+  classify_accuracy DECIMAL(5,4),
+  review_rate DECIMAL(5,4), agent_closure_rate DECIMAL(5,4),
+  cost_per_doc DECIMAL(10,4), p95_ms INT,
+  baseline_run_id BIGINT, created_at DATETIME
+);
+
+CREATE TABLE experience_case (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  doc_type VARCHAR(32), failure_pattern VARCHAR(255),
+  effective_strategy TEXT, success_count INT, fail_count INT,
+  embedding JSON, updated_at DATETIME
+);
+```
+
+**解说**：`audit_log.purpose` 记录跨范围查询的用途声明，配合 `data_scope`/`trace_id` 支撑"谁看过我的信息"（阶段 2/3）。`eval_dataset.is_holdout` 标记 20% 保留集（阶段 6），`gold_payload + gold_category_id` 是人工标注冻结的标准答案。`eval_run` 记录 6 项指标（阶段 6），`fidelity`（保真度）是核心。
+
+---
+
+## 4. 领域层实现设计
+
+### 4.1 状态机
+
+```java
+public enum TaskStatus {
+    PENDING, PARSING, AGENT_RECONSTRUCTING, VALIDATING, CLASSIFYING,
+    ARCHIVED, DONE, AGENT_HANDLING, MANUAL_REVIEW, FAILED;
+
+    // 合法迁移表：键=当前状态，值=允许转入的状态集合（阶段 3）
+    private static final Map<TaskStatus, Set<TaskStatus>> TRANSITIONS = Map.ofEntries(
+        entry(PENDING,              Set.of(PARSING, FAILED)),
+        entry(PARSING,              Set.of(AGENT_RECONSTRUCTING, CLASSIFYING, FAILED)), // 两模式分叉
+        entry(AGENT_RECONSTRUCTING, Set.of(VALIDATING, AGENT_HANDLING, FAILED)),
+        entry(VALIDATING,           Set.of(CLASSIFYING, AGENT_RECONSTRUCTING, MANUAL_REVIEW)), // ERROR 回重构
+        entry(CLASSIFYING,          Set.of(ARCHIVED, MANUAL_REVIEW)),
+        entry(AGENT_HANDLING,       Set.of(VALIDATING, MANUAL_REVIEW)),
+        entry(ARCHIVED,             Set.of(DONE)),
+        entry(MANUAL_REVIEW,        Set.of(ARCHIVED, FAILED)),
+        entry(DONE,                 Set.of()),
+        entry(FAILED,               Set.of())   // 终态，重试走新建 task
+    );
+
+    public boolean canTransitionTo(TaskStatus next) {
+        return TRANSITIONS.getOrDefault(this, Set.of()).contains(next);
+    }
+}
+```
+
+```java
+// 统一迁移入口：非法迁移抛异常 + 写审计（阶段 3）
+@Service
+public class TaskStateMachine {
+    public void transition(ProcessTask task, TaskStatus next, String operator) {
+        TaskStatus current = task.getStatus();
+        if (!current.canTransitionTo(next)) {
+            auditLog.record(operator, "ILLEGAL_TRANSITION", task.getId(), current.name() + "->" + next.name());
+            throw new IllegalTransitionException(current, next); // 保持当前状态
+        }
+        task.setStatus(next);
+        taskStepWriter.record(task, next); // 每步写 task_step
+        if (next == FAILED || next == MANUAL_REVIEW) {
+            domainEventPublisher.publish(new ReconstructFailedEvent(task.getId())); // 同步发布
+        }
+    }
+}
+```
+
+**解说**：状态机集中管理，加规则只改一张表。`PARSING` 有两条出边（CLASSIFY_ONLY 走 CLASSIFYING，FULL_PIPELINE 走 AGENT_RECONSTRUCTING），对应两条流水线（阶段 3）。`VALIDATING` 报 ERROR 可回 `AGENT_RECONSTRUCTING`（最多 2 次，由 retry_count 控制），超次转 MANUAL_REVIEW。`FAILED` 是终态，重试走新建 task 并用 `original_task_id` 关联（阶段 3）。
+
+### 4.2 数据范围拦截器（阶段 2）
+
+```java
+// MyBatis 拦截器：查询自动拼接数据范围条件，避免各处手写漏判
+@Intercepts(@Signature(type = Executor.class, method = "query", args = {MappedStatement.class, Object.class, RowBounds.class, ResultHandler.class}))
+public class DataScopeInterceptor implements Interceptor {
+    @Override
+    public Object intercept(Invocation invocation) throws Throwable {
+        User ctx = SecurityContext.currentUser();
+        DataScope scope = ctx.getRole().getDataScope(); // SELF/DEPT/DEPT_TREE/ALL
+        String sqlFragment = switch (scope) {
+            case SELF       -> " AND creator_id = " + ctx.getId();
+            case DEPT       -> " AND dept_id = " + ctx.getDeptId();
+            case DEPT_TREE  -> " AND dept_id IN (" + deptTreeIds(ctx.getDeptId()) + ")"; // 递归所有下级
+            case ALL        -> " AND 1 = 1"; // 顶级角色
+        };
+        // 注入到 SQL（实际实现用 MyBatis-Plus 的 DataScope 插件或 JSqlParser 改写）
+        return injectAndProceed(invocation, sqlFragment);
+    }
+}
+```
+
+**解说**：`DEPT_TREE` 递归**所有下级无层级限制**（阶段 2）——顶级角色递归全部，其余上级递归其所有下级。`ALL` 只对顶级角色（CEO）。跨部门显式授权（资源 ACL）时，授权范围叠加到原有范围之上取并集，但不突破资源级 ACL 的显式边界（阶段 10）。
+
+### 4.3 权限判定链
+
+```java
+public boolean canAccess(User user, String permissionCode, Long resourceId, ResourceType type) {
+    // 1. 功能权限：RBAC（角色树继承 + 裁剪）
+    if (!permissionService.hasPermission(user, permissionCode)) return false;
+    // 2. 数据范围：拦截器已注入，这里校验显式 ACL 叠加
+    if (!dataScopeService.inScope(user, type, resourceId)) return false;
+    // 3. 资源级 ACL：v1 只做文档级显式授权给个人，带到期回收（阶段 2）
+    if (aclService.hasExplicitGrant(user, type, resourceId) && !aclService.isExpired(resourceId)) return true;
+    // 4. 敏感访问：跨范围读要写审计（阶段 2）
+    if (isCrossScopeRead(user, type, resourceId)) auditLog.recordPurpose(user, resourceId, purpose);
+    return true;
+}
+```
+
+**解说**：三层判定顺序是功能权限 → 数据范围 → 资源 ACL（阶段 2）。任务级/会话级显式授权 v1 不做。所有写操作 + 跨范围读 + 导出/批量下载必须写审计，普通只读列表查询不记（阶段 2 审计清单）。
+
+---
+
+## 5. 核心流程实现
+
+### 5.1 导入事务（阶段 1）
+
+```java
+@Transactional // 同一事务提交（阶段 1）
+public ImportResult importDocument(ImportRequest req) {
+    // 1. 建 file_asset（只存元数据，不存原文件、不去重）
+    FileAsset asset = fileAssetRepo.save(buildAsset(req));
+    // 2. 建 document（结构化文件导入时跳过）
+    Document doc = null;
+    if (req.getSourceType() == UPLOAD_DOC) {
+        doc = documentRepo.save(buildDocument(req, asset));
+    }
+    // 3. 建 data_record（两种模式都建）
+    DataRecord record = dataRecordRepo.save(buildRecord(req, doc, asset));
+    // 4. 记 import_operation（导入行为持久化，阶段 1）
+    importOperationRepo.save(buildOp(req, req.getImportMode(), SUCCESS, traceId));
+    // 5. 事务提交后投递流水线（应用内事件，阶段 9）
+    eventPublisher.publishAfterCommit(new DocumentImportedEvent(record.getId(), req.getImportMode()));
+    return new ImportResult(doc != null ? doc.getId() : null, record.getId());
+}
+```
+
+**解说**：`file_asset + document + data_record` 在同一事务提交（阶段 1）。结构化文件导入（CSV/Excel/JSON）不建 document，直接 `file_asset + data_record`。`import_operation` 记录导入行为持久化（用户明确要求）。流水线用"事务提交后事件"投递，避免事务未提交就消费。
+
+### 5.2 CLASSIFY_ONLY 流水线（阶段 3）
+
+```java
+public void runClassifyOnly(Long dataRecordId) {
+    // 1. PARSE：类型判定 + 版面归一化
+    ParsedDoc parsed = parseStage.parse(dataRecordId);
+    // 2. LLM 分类：给 LLM 一个「分类查询工具」，一次性返回类目，无循环、不进 Agent
+    ClassifyResult result = classifyStage.classifyByLlm(parsed, /*withTool=*/queryCategoryTreeTool);
+    // 3. 归档：写 archive_record + 通知
+    archiveStage.archive(dataRecordId, result);
+    stateMachine.transition(task, ARCHIVED, "system");
+}
+```
+
+**解说**：CLASSIFY_ONLY 只走 `PARSE → CLASSIFY → ARCHIVED`，跳过 EXTRACT/VALIDATE（阶段 3）。分类通过给 LLM 一个"分类查询工具"一次性返回类目，无循环、不进 Agent，省成本。但仍建 `data_record`，payload 即导入的原始结构化内容（阶段 1）。
+
+### 5.3 FULL_PIPELINE 流水线（阶段 3）
+
+```java
+public void runFullPipeline(Long dataRecordId) {
+    // 1. PARSE：类型判定 + OCR + 表格还原 + 版面归一化
+    ParsedDoc parsed = parseStage.parse(dataRecordId);
+    // 2. AGENT 重构：分块→逐块重构→合并，无损保留原始信息
+    AgentRun run = agentRuntime.execute(parsed, TriggerReason.RECONSTRUCT);
+    // 3. VALIDATE：信息无损 + 格式合法
+    ValidationResult vr = validateStage.validate(run.getPayload());
+    int retry = 0;
+    while (vr.hasError() && retry < 2) { // 最多重试 2 次（阶段 3/5）
+        run = agentRuntime.execute(parsed, TriggerReason.EXCEPTION, vr.getIssues());
+        vr = validateStage.validate(run.getPayload());
+        retry++;
+    }
+    if (vr.hasError()) {
+        stateMachine.transition(task, MANUAL_REVIEW, "system"); // 超次转人工，带 trace
+        return;
+    }
+    // 4. CLASSIFY：规则命中 → LLM 兜底
+    ClassifyResult cr = classifyStage.classify(run.getPayload());
+    // 5. 归档 + 回流
+    archiveStage.archive(dataRecordId, cr);
+    stateMachine.transition(task, ARCHIVED, "system");
+}
+```
+
+**解说**：FULL_PIPELINE 走完整链路，Agent 重构是主干必经（阶段 3）。`agent_run/agent_step` 每次重构都有 trace，是 agent 属性的直接证据。VALIDATE 报 ERROR 回 Agent 重做（最多 2 次），超次转 MANUAL_REVIEW。重构完成后分类、归档，人工复核结果回流评测集/规则库/经验库。
+
+### 5.4 Agent 执行循环（阶段 5）
+
+```java
+public AgentRun execute(ParsedDoc doc, TriggerReason reason, List<Issue> issues) {
+    AgentRun run = agentRunRepo.save(buildRun(doc, reason));
+    // PLAN：模型输出结构化计划，落 agent_run.plan
+    Plan plan = modelGateway.plan(buildPrompt(doc, reason, issues, toolRegistry.describeAll()));
+    run.setPlan(plan);
+    int step = 0;
+    while (step < plan.getMaxSteps() && !plan.isConverged()) {
+        // ReAct：思考 → 选工具 → 执行 → 观察
+        Thought t = modelGateway.think(buildContext(doc, run, issues));
+        ToolResult tr = toolRegistry.get(t.getToolName()).execute(t.getArgs());
+        // trace：只记 thought + 工具调用 + 结果摘要（阶段 5）
+        agentStepRepo.save(buildStep(run, ++step, t, tr));
+        // 每步后重跑校验，通过即收敛
+        if (validateStage.validate(tr.getPayload()).isOk()) plan.setConverged(true);
+    }
+    run.setStatus(plan.isConverged() ? SUCCESS : ESCALATED);
+    return run;
+}
+```
+
+**解说**：Plan-Execute + ReAct 保留（阶段 5），`max_steps=8`、超时 120s、成本上限可配。护栏：工具白名单 + 参数校验、同工具同参重复调用检测、修正值必须带原文证据、高风险动作（发布任务、跨空间归档）需人工确认。`agent_step` 只记 thought/工具调用/结果摘要（trace 粒度，阶段 5）。
+
+### 5.5 VALIDATE 实现（阶段 3/5）
+
+```java
+public ValidationResult validate(ReconstructPayload payload) {
+    List<Issue> issues = new ArrayList<>();
+    // 1. 信息无损：检查「原文片段→字段」映射是否覆盖原文全部信息
+    double coverage = coverageCalculator.compute(payload.getSourceMapping(), payload.getOriginalText());
+    if (coverage < LOSSLESS_THRESHOLD) issues.add(Issue.error("INFO_LOSS", coverage));
+    // 2. 格式合法：类型 + 枚举
+    if (!typeValidator.check(payload)) issues.add(Issue.error("TYPE_MISMATCH"));
+    if (!enumValidator.check(payload)) issues.add(Issue.error("ENUM_OUT_OF_RANGE"));
+    return new ValidationResult(issues);
+}
+```
+
+**解说**：阶段 3 明确了 VALIDATE **只查"信息无损 + 格式合法"**，不再查必填缺失（因为全量重构本就不该丢信息）。`coverage` 用「原文片段→字段映射」覆盖率计算，低于阈值报 `INFO_LOSS` ERROR。阈值 `LOSSLESS_THRESHOLD` 开发时定（【开发时定】）。
+
+### 5.6 断点续跑（阶段 3）
+
+```java
+public void resumeFromLastSuccess(ProcessTask task) {
+    // 记录最后成功完成的 step_name，从该步骤的下一步续跑
+    TaskStep lastOk = taskStepRepo.findLastSuccess(task.getId());
+    List<Stage> stages = pipelineFor(task.getPipelineCode()); // 两条流水线
+    int nextIndex = lastOk == null ? 0 : stages.indexOf(lastOk.getStage()) + 1;
+    for (int i = nextIndex; i < stages.size(); i++) {
+        stages.get(i).execute(task);
+    }
+}
+```
+
+**解说**：断点续跑从最后成功完成步骤的下一步恢复（阶段 3），不重跑已成功步骤。`task_step` 逐步记录输入输出摘要与快照 key，是恢复的数据基础。
+
+---
+
+## 6. Agent 与 AI 集成
+
+### 6.1 模型网关（阶段 5）
+
+```java
+@Component
+public class ModelGateway {
+    // 统一网关可切 DeepSeek/Qwen/vLLM（阶段 5）
+    public String reconstruct(String prompt, String docType) {
+        return call(MODEL_LARGE, prompt, withSchema(true)); // 重构用大模型
+    }
+    public ClassifyResult classify(String prompt) {
+        return call(MODEL_SMALL, prompt, withTool(queryCategoryTreeTool)); // 分类用小模型
+    }
+}
+```
+
+**解说**：模型网关统一配（DeepSeek/Qwen/vLLM 可切），重构用大模型、分类用小模型（阶段 5）。所有调用带缓存、限流、token 计量与成本归集。缓存键 = `document_id + Prompt/Schema 版本`（阶段 1 修正：不按文件 hash，因为不去重）。
+
+### 6.2 工具注册（阶段 5，15 个工具）
+
+```java
+@Component
+public class ToolRegistry {
+    private final Map<String, AgentTool> tools = new HashMap<>();
+    // SPI 注册：15 个工具按场景注册，共享工具池（阶段 5）
+    @PostConstruct
+    public void init() {
+        // 重构专用
+        register(new ParseStrategyTool(), new OcrRegionTool(), new SegmentDocumentTool(),
+                 new AssembleStructureTool(), new ValidateLosslessTool());
+        // 例外补救
+        register(new RefetchOrReparseTool(), new SearchSimilarDocsTool(),
+                 new QueryCategoryTreeTool(), new QueryDbSnapshotTool(), new ApplyPatchTool());
+        // 通用
+        register(new LookupUserOrDeptTool(), new ProposeArchiveTool(),
+                 new NotifyOwnerTool(), new EscalateToHumanTool());
+        // 任务识别
+        register(new CreateTaskDraftTool());
+    }
+    public AgentTool get(String name) { return tools.get(name); }
+}
+```
+
+**解说**：15 个工具三场景共享（阶段 5）——重构专用 5 个、例外补救 5 个、通用 4 个（其中 `ocr_region`、`search_similar_docs`、`query_category_tree` 跨场景复用）、任务识别 1 个。每个工具的入参/出参 Schema 留待开发时定（【开发时定】）。注册用 SPI，新增工具只加实现类。
+
+### 6.3 Prompt 版本管理（阶段 6）
+
+```java
+// Prompt 与模型版本化，变更跑评测回归（阶段 6）
+public record PromptVersion(String code, int version, String content, String model) {}
+
+public String render(String code, Map<String, Object> vars) {
+    PromptVersion pv = promptRepo.findLatest(code);
+    return Template.render(pv.content(), vars); // 如 reconstruct.v3 用大模型
+}
+```
+
+**解说**：Prompt 与模型版本化，变更自动跑评测（`POST /eval/runs`），保真度低于基线阈值阻断发布（阶段 6）。`eval_run.prompt_version` 记录本次评测用的版本。
+
+---
+
+## 7. 评测实现
+
+### 7.1 保真度算法（阶段 6）
+
+```java
+public double computeFidelity(ReconstructPayload payload, GoldDataset gold) {
+    // 保真度 = 重构结果能还原原文原始信息的比例
+    // = 原文片段→字段映射 覆盖 gold 标注的原始信息点的比例
+    Set<String> originalInfoPoints = gold.extractInfoPoints(); // gold 标注的信息点
+    Set<String> coveredByMapping = payload.getSourceMapping().keySet();
+    int covered = intersection(originalInfoPoints, coveredByMapping).size();
+    return (double) covered / originalInfoPoints.size(); // 全覆盖=1.0
+}
+```
+
+**解说**：保真度 = 「原文片段→字段映射」覆盖率（阶段 6）——映射覆盖原文全部信息 = 1.0，遗漏越多分越低。这是本项目区别于普通抽取项目的核心指标。gold 标注的信息点包括"时间、成果、人员数量、预算数量"等细粒度字段（用户强调的字段完整性）。
+
+### 7.2 评测跑批与回归
+
+```java
+@PostMapping("/eval/runs")
+public EvalRun runEval(EvalRequest req) {
+    List<EvalSample> samples = evalRepo.loadSamples(req.isHoldoutOnly()); // 可选只跑保留集
+    EvalResult r = new EvalResult();
+    for (EvalSample s : samples) {
+        ReconstructPayload p = pipeline.reconstruct(s.getOriginal());
+        r.addFidelity(computeFidelity(p, s.getGold()));
+        r.addClassify(classifyStage.classify(p) == s.getGoldCategory());
+    }
+    EvalRun run = evalRunRepo.save(r.toRun(req.getPromptVersion(), req.getModel()));
+    // 回归门禁：保真度低于基线阈值阻断发布（阶段 6）
+    if (run.getFidelity() < baseline.getFidelity() - TOLERANCE) {
+        throw new RegressionBlockedException(run, baseline);
+    }
+    return run;
+}
+```
+
+**解说**：评测集 60-100 份真实文档，20% 保留集（`is_holdout=1`）不参与任何调参（阶段 6）。指标全集 = 保真度 + 分类准确率 + 人工复核率 + 例外闭环率 + 单条成本 + P95。人工复核修正样本自动进候选池，确认后入评测集，形成闭环。
+
+---
+
+## 8. 接口契约
+
+### 8.1 REST 全表
+
+| 分组 | 接口 |
+|---|---|
+| 认证与组织 | `POST /auth/login`、`GET /org/tree`、`CRUD /org/users`、`GET /org/users/{id}/profile`、`POST /org/approvals/{id}/approve` |
+| 空间与资源 | `GET /workspaces`、`POST /files/upload`、`GET /documents`、`GET /documents/{id}`、`POST /documents/{id}/reclassify` |
+| 导入与处理 | `POST /imports`（文档/结构化数据 + import_mode）、`GET /process-tasks/{id}`、`GET /process-tasks/{id}/stream`(SSE)、`POST /process-tasks/{id}/retry` |
+| 复核 | `GET /reviews`、`POST /reviews/{id}/submit`、`POST /reviews/{id}/approve-agent` |
+| 分类 | `GET /categories/tree`、`POST /categories`、`PUT /categories/{id}/rule` |
+| 任务协同 | `CRUD /task-templates`、`POST /task-books`、`POST /task-books/{id}/publish`、`GET /task-assignments/mine`、`PUT /task-assignments/{id}/progress`、`GET /task-books/{id}/summary` |
+| 沟通 | `GET /conversations`、`POST /conversations`、`GET /conversations/{id}/messages`、`POST /conversations/{id}/messages`、`WS /ws/notify` |
+| 治理 | `GET /audit-logs`、`GET /metrics/efficiency`、`POST /eval/runs`、`GET /eval/runs/{id}/diff` |
+| 对外能力 | `POST /openapi/v1/imports`、MCP Server：`submit_import` / `query_documents` / `create_task_draft` |
+
+**统一响应体**：
+
+```json
+{ "code": 0, "message": "ok", "data": { }, "traceId": "a1b2c3d4" }
+```
+
+**解说**：`code=0` 成功，非 0 为业务错误码（见 8.2）。`traceId` 贯穿 REST→流水线→Agent→LLM（阶段 9）。阶段 1 已去掉幂等键，写接口不再要求 `Idempotency-Key`。列表接口统一分页与数据范围过滤。
+
+### 8.2 错误码表（阶段 10）
+
+| code | 类别 | 含义 |
+|---|---|---|
+| 0 | 成功 | ok |
+| 40001 | 参数 | 参数错误 / Schema 不匹配 |
+| 40101 | 认证 | 未登录 / token 失效 |
+| 40301 | 权限 | 功能权限不足 |
+| 40302 | 权限 | 数据范围越权 |
+| 40401 | 资源 | 资源不存在 |
+| 42201 | 业务 | 文档解析失败 |
+| 42202 | 业务 | 校验 ERROR（信息有损/格式非法） |
+| 42203 | 业务 | 分类不确定 |
+| 50001 | 系统 | 内部错误（查 traceId） |
+
+### 8.3 SSE 进度流
+
+```
+event: step
+data: {"step":"AGENT_RECONSTRUCTING","status":"RUNNING","progress":50,"traceId":"..."}
+
+event: done
+data: {"status":"ARCHIVED","resultId":456}
+```
+
+**解说**：用 SSE 推处理进度，每个事件带 `step` 和 `progress`，前端实时显示流水线走到哪一步。traceId 与 REST 响应一致，便于串联排查。
+
+### 8.4 会话协议（阶段 8）
+
+```text
+连接：WS /ws/chat?token=xxx
+推送：{"type":"MESSAGE","conversationId":1,"message":{...}}
+断线重连：前端带 last_read_msg_id 调 GET /conversations/{id}/messages?after={lastReadId} 拉增量
+通知：WS /ws/notify 推 {"type":"NOTIFY","notificationId":1,"title":"..."}
+```
+
+**解说**：WS 推送新消息，断线后按 `last_read_msg_id` 拉增量（阶段 8）。系统消息由状态变更自动写（重构完成/任务发布/复核结果）。未读数 = `count(id > last_read)`。
+
+---
+
+## 9. 权限与安全实现
+
+### 9.1 字段级可见性 + 脱敏（阶段 2/9）
+
+```java
+public Object maskSensitive(Object value, String fieldCode, User viewer) {
+    // 阶段 2：sensitivity 级别 + 管理员按角色配白名单，两者结合
+    if (visibilityPolicy.isVisible(viewer, fieldCode)) return value;
+    // AES 加密存库，展示脱敏（阶段 9）
+    if (fieldCode.equals("phone")) return maskPhone((String) value); // 138****5678
+    return "***";
+}
+```
+
+**解说**：字段级可见性 = `sensitivity` 级别 + 管理员按角色配白名单（阶段 2）。敏感字段 AES 加密存库、展示脱敏，密钥走环境变量（`AES_SECRET_KEY`，阶段 9）。员工信息访问走"用途声明 + 授权范围 + 审计留痕"，本人可在个人中心查"谁看过我的信息"。
+
+### 9.2 审计触发点（阶段 2）
+
+| 操作 | 是否写 audit_log |
+|---|---|
+| 所有写操作（导入/重构/归档/分发/复核/改判） | ✅ |
+| 跨范围读（领导查下属完整信息） | ✅（含 purpose） |
+| 导出 / 批量下载 | ✅（二次确认 + 单独审计） |
+| 普通只读列表查询 | ❌ |
+
+---
+
+## 10. 任务协同与会话实现
+
+### 10.1 任务书分发（阶段 7）
+
+```java
+public void publishTaskBook(Long bookId, DistributeMode mode) {
+    TaskBook book = taskBookRepo.get(bookId);
+    List<TaskItem> items = taskItemRepo.findByBook(bookId);
+    List<User> targets = switch (mode) {
+        case BY_PERSON   -> specifiedUsers;
+        case BY_POSITION -> userRepo.findByPosition(positionId);
+        case BY_DEPT     -> userRepo.findByDept(deptId);
+    };
+    for (User u : targets) {
+        for (TaskItem item : items) {
+            taskAssignmentRepo.save(buildAssignment(book, item, u)); // 展开成多条
+        }
+        notificationRepo.save(buildNotify(u, "新任务书发布"));
+        conversationService.createOrJoin("TASK", bookId, u); // 任务会话
+    }
+    book.setStatus(PUBLISHED);
+}
+```
+
+**解说**：按人/岗位/部门三种分发都支持，展开成多条 `task_assignment`（阶段 7）。发布时创建通知 + 任务会话。完成率 = 已 DONE 数/总数，逾期 = 当前时间 > `due_at` 且状态非 DONE，回执汇总 = 按人聚合回执文本（阶段 7）。周报导出 Markdown 表格 + 结构化字段，Agent 只生成草稿、主管确认后发布（责任在人）。
+
+### 10.2 系统消息（阶段 8）
+
+```java
+// 状态变更自动写 SYSTEM 消息到绑定会话
+@EventListener
+public void onReconstructFinished(ReconstructFinishedEvent e) {
+    conversationService.appendSystemMessage("DOC", e.getDocumentId(), "无损重构完成，保真度=" + e.getFidelity());
+}
+```
+
+**解说**：重构完成、任务发布、复核结果三类状态变更自动写 SYSTEM 消息到绑定会话（阶段 8）。会话成员由业务对象推导（TASK/DOC/REVIEW），DIRECT 双人。
+
+---
+
+## 11. 非功能实现
+
+### 11.1 可靠性
+
+- 断点续跑：从最后成功步骤的下一步恢复（5.6）。
+- 失败重试：新建 task，`original_task_id` 关联原 FAILED task（阶段 3）。
+- 重构重试：Agent 内最多 2 次，超次转 MANUAL_REVIEW（阶段 3/5）。
+- 领域事件：同步发布，失败记日志（阶段 10），不做复杂异步重试。
+- 每日备份；快照（Prompt/输出文本）不可变留存 MinIO（阶段 1）。
+
+### 11.2 性能
+
+- 导入异步化（应用内事件 + 线程池，阶段 9）。
+- OCR/LLM 调用令牌桶限流；结果缓存键 = `document_id + Prompt/Schema 版本`。
+- 列表查询走覆盖索引；WebSocket 单节点承载演示规模。
+- **验收**：真实压测 20 并发导入，P95 从埋点数据统计（阶段 9，不写空目标）。
+
+### 11.3 可观测
+
+- traceId 贯穿 REST → 流水线 → Agent → LLM 调用（阶段 9）。
+- Prometheus 指标：处理量、成功率、复核率、Agent 闭环率、token 成本、P95 耗时。
+- Grafana 看板 + 结构化日志 + 异常告警。
+
+---
+
+## 12. 开发环境与部署
+
+### 12.1 docker-compose.yml（起步四服务）
+
+```yaml
+services:
+  app:
+    build: .
+    ports: ["8080:8080"]
+    depends_on: [mysql, redis, minio]
+    env_file: .env
+  mysql:
+    image: mysql:8.4
+    environment: { MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD} }
+    volumes: ["mysql-data:/var/lib/mysql"]
+  redis:
+    image: redis:7
+  minio:
+    image: minio/minio
+    command: server /data --console-address ":9001"
+volumes:
+  mysql-data:
+```
+
+**解说**：`depends_on` 只保证启动顺序、不保证服务就绪，app 里要做连接重试。密码从 `.env` 读，不写进 compose。具名卷 `mysql-data` 保证容器删除后数据不丢。RabbitMQ/监控看板增强阶段再加（阶段 9）。
+
+### 12.2 .env.example
+
+```bash
+MYSQL_ROOT_PASSWORD=
+REDIS_HOST=redis
+MINIO_ENDPOINT=http://minio:9000
+MINIO_ACCESS_KEY=
+MINIO_SECRET_KEY=
+AES_SECRET_KEY=          # 敏感字段加密密钥（阶段 9）
+LLM_GATEWAY_URL=         # OpenAI 兼容网关
+LLM_API_KEY=
+QDRANT_HOST=             # 经验库/相似文档检索
+```
+
+**解说**：所有密钥走环境变量，不入库、不进 git。`AES_SECRET_KEY` 是敏感字段加密密钥（阶段 9）。`LLM_GATEWAY_URL` 指向可切换的兼容网关（DeepSeek/Qwen/vLLM）。
+
+### 12.3 初始化 SQL 与演示账号
+
+**初始化顺序**：建库 → 组织/角色/权限表 → 顶级 CEO 账号 → 初始分类树 → 初始角色权限。
+**演示账号**：CEO（顶级）、部门主管、普通职员、复核员各一（阶段 9/10）。
+
+**提交前敏感文件检查**：
+
+```bash
+git status --short
+git ls-files | grep -E '(^|/)(\.env|.*\.log|target/|dist/)' || echo "clean"
+```
+
+**解说**：`.env` 含密码、`*.log` 可能含 trace 和敏感字段、`target/` 是构建产物，都不该进仓库。每次 commit 前跑一遍。
+
+---
+
+## 13. 开发顺序与工作单（W1-W6）
+
+> 你做产品经理（拆工作单、审查验收），写代码与 git 提交交给 Claude Code。每个工作单含目标/范围/要求/验收命令，要求贴真实输出，最多 3 轮 continue。
+
+### W1 — 骨架 + 权限地基
+
+| 工作单 | 目标 | 验收 |
+|---|---|---|
+| W1-1 | 项目骨架 + 5 模块 + Flyway + 完整 DDL | `mvn -q test` 通过；Flyway migrate 成功建全部表 |
+| W1-2 | 状态机 + 两条流水线枚举 + 非法迁移审计 | 状态机单测全过（含非法迁移） |
+| W1-3 | RBAC + 两棵树 + 数据范围拦截器 + 顶级 CEO 初始化 | 权限单测：DEPT_TREE 递归、越权拦截 |
+
+### W2 — 导入与主干闭环
+
+| 工作单 | 目标 | 验收 |
+|---|---|---|
+| W2-1 | 导入事务 + import_operation + 两种模式分流 | 导入接口集成测试：三表同事务 |
+| W2-2 | PARSE + FULL_PIPELINE 主干 + SSE 进度 | 样例文档端到端跑通，task_step 每步有记录 |
+| W2-3 | CLASSIFY_ONLY 链路（LLM 分类工具） | 结构化文件导入→分类→归档跑通 |
+
+### W3 — Agent + VALIDATE + 分类归档
+
+| 工作单 | 目标 | 验收 |
+|---|---|---|
+| W3-1 | Agent 运行时：Plan-Execute + ReAct + 15 工具注册 | 重构 trace 落 agent_run/agent_step 可查 |
+| W3-2 | VALIDATE（信息无损 + 格式合法）+ 重试≤2 + 转人工 | 构造信息有损样例，验证重试与超次转人工 |
+| W3-3 | 智能分类三级策略 + 归档记录 + 可解释 | 规则命中/LLM兜底/人工确认三路径测试 |
+
+### W4 — 复核回流 + 评测
+
+| 工作单 | 目标 | 验收 |
+|---|---|---|
+| W4-1 | 复核台 + 人工改判回流（评测集/规则库/经验库） | 改判后 eval_dataset 新增样本 |
+| W4-2 | 保真度计算 + 评测跑批 + 回归门禁 | 评测报告出真实保真度数字，回归阻断生效 |
+
+### W5 — 任务协同 + 会话
+
+| 工作单 | 目标 | 验收 |
+|---|---|---|
+| W5-1 | 任务书模板/分发/回执/周报导出 | 三种分发方式测试，周报 Markdown 导出 |
+| W5-2 | 对象绑定会话 + WS + 通知 + 已读游标 | WS 推送 + 断线增量拉取测试 |
+
+### W6 — 治理 + 部署 + 演示
+
+| 工作单 | 目标 | 验收 |
+|---|---|---|
+| W6-1 | 审计日志 + 提效看板 + traceId 全链路 | 跨范围读审计可查，traceId 串联 |
+| W6-2 | 容器化 + README + 接口文档 + MCP + 演示脚本 | `docker compose up` 起四服务，三条主线可演示 |
+
+> **保底切线**（阶段 10 保留）：若 W3 末 Agent 效果不达标，冻结 Agent 自动写库（降级为"只诊断不写库"）；若 W5 协同做不完，会话只保留"任务会话 + 系统消息"。
+
+---
+
+## 14. 测试策略
+
+| 层级 | 内容 | 工具 |
+|---|---|---|
+| 单元测试 | 状态机迁移、权限判定、保真度算法、脱敏 | JUnit 5 + Mockito |
+| 集成测试 | 导入事务、两条流水线、Agent 循环、分发 | Spring Boot Test + Testcontainers |
+| 评测回归 | 保真度 + 5 项指标，Prompt/模型变更跑基线对比 | `POST /eval/runs` + CI 门禁 |
+| 压测 | 20 并发导入，P95 统计 | JMeter / wrk + 埋点 |
+
+**验收原则**：每个工作单贴真实运行输出，不接受"已完成"口头结论。数字（保真度、复核率、成本、P95）来自真实评测与压测，口径自洽。
+
+---
+
+## 15. 决策索引（阶段 1-10 速查）
+
+| 阶段 | 主题 | 一句话结论 |
+|---|---|---|
+| 1 | 数据地基 | 原文件不存、不去重；三表同事务；import_operation 持久化；缺表补齐 |
+| 2 | 权限组织 | 可配置树状角色 + CEO；两棵树；继承+裁剪；approval/position 表；递归无层级限制 |
+| 3 | 主干流水线 | LLM/Agent 主干必经；两模式分叉；VALIDATE 查信息无损；保真度；状态机规则 |
+| 4 | 分类归档 | 结构化条件表达式存 JSON；多规则按 sort 取第一条；三级策略；主分类树+多维标签 |
+| 5 | Agent 层 | 统一智能处理层三场景；15 工具共享；trigger_reason 区分；映射存 payload；trace 记摘要 |
+| 6 | 评测回流 | 保真度=映射覆盖率；6 指标；60-100 份含 20% 保留集；回归阻断 |
+| 7 | 任务协同 | items_json 数组；三种分发；完成率口径；Markdown 周报；主管确认后发布 |
+| 8 | 会话通知 | WS+增量拉取；系统消息自动写；游标算未读；成员由业务对象推导 |
+| 9 | 非功能 | 应用内事件起步；真实压测 20 并发；AES 加密+脱敏；traceId 全链路；compose 四服务 |
+| 10 | 闭环验收 | 错误码表；5 领域事件；前端主链路；compose 配置；三条演示主线 |
+
+---
+
+## 16. 附录：术语表
+
+| 术语 | 含义 |
+|---|---|
+| 保真度 | 重构结果能还原原文原始信息的比例，用「原文片段→字段映射」覆盖率计算 |
+| 无损重构 | 把原始信息全量转成结构化数据、不丢原始含义（阶段 3） |
+| 对象绑定会话 | 任务/文档/复核单各有会话线程，消息天然带业务上下文（决策一） |
+| 数据范围 | SELF/DEPT/DEPT_TREE/ALL，由 MyBatis 拦截器统一注入（阶段 2） |
+| 资源 ACL | 单文档显式授权给个人，带到期回收（v1 最小版，阶段 2） |
+| trigger_reason | agent_run 区分重构/例外/任务识别三场景的字段（阶段 5） |
+| 保留集 | 20% 不参与任何调参的评测样本（阶段 6） |
+| 断点续跑 | 从最后成功步骤的下一步恢复，不重跑已成功步骤（阶段 3） |
+
+---
+
+*文档状态：v1.0 · 依据 DESIGN.md v1.0 设计定稿 · 开发可执行方案*
