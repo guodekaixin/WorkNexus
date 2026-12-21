@@ -19,6 +19,7 @@
 | 8 章性能 | 结果缓存（同 hash + 同 schema 版本） | 缓存键改为 **document_id + Prompt/Schema 版本**，不按文件 hash（因不去重）（阶段 1） |
 | 10 章里程碑 | "抽取"字样 | 统一改为"重构"（阶段 3） |
 | 12 章简历简介 | "难例由 Agent 接管" | "Agent 统一处理（重构+例外补救+任务识别）"（阶段 5） |
+| 补充章节 15 | 原设计只有资源级 ACL（授权查看） | 新增「下发」能力：推送留痕+可选副本+禁下级→上级+通知回执，与「分享」明确区分（D1） |
 
 **另修正一处 DDL bug**：`DESIGN.md` 的 `category` 表出现两个 `sort` 列（重复定义会导致建表失败），本文 3.2 节已合并为一个。
 
@@ -241,6 +242,42 @@ CREATE TABLE archive_record (
 ```
 
 **解说**：`file_asset`（导入元数据）→ `document`（解析后规范化文本与处理状态，非原文件）→ `data_record`（结构化字段）构成"文件→文档→数据"递进关系。直接导入 CSV/Excel/JSON 时**不建 document**，只建 `file_asset + data_record`（阶段 1）。`data_record.payload` 里带「原文片段→字段」映射，是保真度计算和 VALIDATE 覆盖检查的依据（阶段 5）。`category.sort` 是唯一列（DESIGN.md 里重复定义已修）。`archive_record.basis_ref` 保存分类依据，支撑"为什么归到这里"的可解释性。
+
+**下发专用表（D1 确认）**：
+
+```sql
+CREATE TABLE document_distribution (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  document_id BIGINT NOT NULL COMMENT '被下发的文档（同一份）',
+  source_owner_id BIGINT NOT NULL COMMENT '下发人',
+  target_user_id BIGINT NOT NULL COMMENT '接收人',
+  direction VARCHAR(16) COMMENT 'DOWNWARD/PEER',
+  with_copy TINYINT DEFAULT 0 COMMENT '是否同时生成独立副本',
+  copy_document_id BIGINT COMMENT '副本 document_id',
+  acl_id BIGINT COMMENT '写入的 ACL 记录 id（权限落点）',
+  status VARCHAR(16) COMMENT 'PENDING/ACCEPTED/REJECTED/REVOKED',
+  trace_id VARCHAR(64), created_at DATETIME,
+  KEY idx_target (target_user_id, status),
+  KEY idx_source (source_owner_id, created_at),
+  KEY idx_doc (document_id)
+);
+```
+
+**解说**：下发行为独立留痕，权限落到现有 ACL（`acl_id` 指向 ACL 记录），不另造权限体系。判定仍走 4.3 的权限判定链。`with_copy=1` 时生成独立副本，`data_record.source_type` 标 `DISTRIBUTED_COPY`。方向校验见 4.4。
+
+**下发状态机（D2）**：
+
+```text
+PENDING --确认--> ACCEPTED --撤销--> REVOKED
+   |
+   +--拒绝--> REJECTED（终态）
+```
+
+- `PENDING`（待确认）：ACL 未生效，接收人不可访问；**确认后才写 ACL**。
+- `ACCEPTED`（已接收）：ACL 生效，接收人只读；`with_copy=1` 此时生成副本。
+- `REJECTED`（拒绝）：终态，不写 ACL。
+- `REVOKED`（撤销）：ACL 立即失效，副本保留但标记「已撤销」不再更新。
+- 非法迁移抛异常 + 写审计（沿用阶段 3 规则）。
 
 ### 3.3 处理任务与 Agent 轨迹
 
@@ -514,6 +551,94 @@ public boolean canAccess(User user, String permissionCode, Long resourceId, Reso
 
 **解说**：三层判定顺序是功能权限 → 数据范围 → 资源 ACL（阶段 2）。任务级/会话级显式授权 v1 不做。所有写操作 + 跨范围读 + 导出/批量下载必须写审计，普通只读列表查询不记（阶段 2 审计清单）。
 
+### 4.4 下发方向校验（D1）
+
+```java
+public void checkDistributeDirection(User source, User target) {
+    boolean targetIsAncestor = orgTree.isAncestor(target.getDeptId(), source.getDeptId())
+                            || roleTree.isAncestor(target.getId(), source.getId());
+    if (targetIsAncestor) {
+        throw new ForbiddenException("40303", "禁止下级向上级下发文档");
+    }
+    // 其余（下级或平级）允许
+}
+```
+
+**解说**：组织树 + 角色树双重判定，接收人是下发人祖先节点即拒绝（`40303`，D3 补进错误码表）。候选对象列表 = 自己 DEPT_TREE 递归下级 + 同级，前端过滤掉上级。
+
+### 4.5 下发权限与生命周期实现（D2）
+
+```java
+// 创建下发：PENDING，ACL 暂不生效
+public void distribute(DistributeCmd cmd) {
+    checkDistributeDirection(currentUser(), cmd.getTargetUser());
+    Distribution d = distributionRepo.save(buildPending(cmd)); // status=PENDING
+    notificationRepo.push(cmd.getTargetUser(), "文档下发待确认", d.getId());
+}
+
+// 接收人确认：ACL 生效，接收人只读
+@Transactional
+public void accept(Long distributionId) {
+    Distribution d = distributionRepo.get(distributionId);
+    stateMachine.transition(d, ACCEPTED, "receiver"); // PENDING->ACCEPTED
+    Long aclId = aclService.grant(d.getTargetUserId(), d.getDocumentId(), READ_ONLY);
+    d.setAclId(aclId);
+    if (d.getWithCopy()) {
+        Long copyId = documentService.copyAsReadOnly(d.getDocumentId(), d.getTargetUserId());
+        d.setCopyDocumentId(copyId);
+    }
+    notificationRepo.push(d.getSourceOwnerId(), "对方已接收下发", d.getId());
+}
+
+// 撤销：ACL 立即失效，副本保留标记已撤销
+@Transactional
+public void revoke(Long distributionId) {
+    Distribution d = distributionRepo.get(distributionId);
+    stateMachine.transition(d, REVOKED, "source"); // ACCEPTED->REVOKED
+    aclService.revoke(d.getAclId());
+    if (d.getCopyDocumentId() != null) documentService.markRevoked(d.getCopyDocumentId());
+}
+```
+
+**解说**：`PENDING` 时接收人看不到文档；`accept()` 才写 ACL 并生成副本（只读）。撤销时 `aclService.revoke()` 立即生效，副本保留但标记「已撤销」不再更新。全程只读——接收人不可编辑、不可再转发。
+
+**通知与审计（D3）**：
+
+| 节点 | notification 推送对象 | audit_log |
+|---|---|---|
+| 创建下发 | 接收人（待确认） | ✅ |
+| 确认接收 | 下发人 | ✅ |
+| 拒绝 | 下发人 | ✅ |
+| 撤销 | 接收人 | ✅ |
+| 方向校验拒绝 | — | ✅ |
+
+```java
+@EventListener
+public void onDistributed(DistributionCreatedEvent e) {
+    notificationRepo.push(e.getTargetUserId(), "文档下发待确认", e.getDistributionId());
+    auditLog.record(e.getSourceUserId(), "DISTRIBUTE_CREATE", "DOCUMENT", e.getDocumentId());
+}
+```
+
+**解说**：全链路通知 + 关键节点全记审计（阶段 2 审计清单）。**不绑定会话**——下发是独立通知，不写 SYSTEM 消息。分享与下发是两个独立功能，前端分开入口、后端分开接口。
+
+**级联失效（D4）**：源文档删除/归档时，所有 `ACCEPTED` 下发自动转 `REVOKED`、撤销 ACL、副本标记已撤销。
+
+```java
+@EventListener
+public void onDocumentLifecycleChange(DocumentLifecycleEvent e) {
+    if (e.isDeletedOrArchived()) {
+        for (Distribution d : distributionRepo.findActiveByDocument(e.getDocumentId())) {
+            stateMachine.transition(d, REVOKED, "system/cascade");
+            aclService.revoke(d.getAclId());
+            if (d.getCopyDocumentId() != null) documentService.markRevoked(d.getCopyDocumentId());
+        }
+    }
+}
+```
+
+**解说**：复用 4.5 撤销逻辑，保证源文档失效时不会有"孤儿授权"残留。副本不计入评测集与处理量统计（D4）。
+
 ---
 
 ## 5. 核心流程实现
@@ -760,6 +885,7 @@ public EvalRun runEval(EvalRequest req) {
 |---|---|
 | 认证与组织 | `POST /auth/login`、`GET /org/tree`、`CRUD /org/users`、`GET /org/users/{id}/profile`、`POST /org/approvals/{id}/approve` |
 | 空间与资源 | `GET /workspaces`、`POST /files/upload`、`GET /documents`、`GET /documents/{id}`、`POST /documents/{id}/reclassify` |
+| 下发与分享 | `POST /documents/{id}/distribute`（批量目标+with_copy）、`GET /distributions/mine`、`POST /distributions/{id}/accept`、`POST /distributions/{id}/reject`、`POST /distributions/{id}/revoke`、`POST /documents/{id}/share`（ACL 授权） |
 | 导入与处理 | `POST /imports`（文档/结构化数据 + import_mode）、`GET /process-tasks/{id}`、`GET /process-tasks/{id}/stream`(SSE)、`POST /process-tasks/{id}/retry` |
 | 复核 | `GET /reviews`、`POST /reviews/{id}/submit`、`POST /reviews/{id}/approve-agent` |
 | 分类 | `GET /categories/tree`、`POST /categories`、`PUT /categories/{id}/rule` |
@@ -785,6 +911,7 @@ public EvalRun runEval(EvalRequest req) {
 | 40101 | 认证 | 未登录 / token 失效 |
 | 40301 | 权限 | 功能权限不足 |
 | 40302 | 权限 | 数据范围越权 |
+| 40303 | 权限 | 下发方向非法（下级向上级下发） |
 | 40401 | 资源 | 资源不存在 |
 | 42201 | 业务 | 文档解析失败 |
 | 42202 | 业务 | 校验 ERROR（信息有损/格式非法） |
@@ -1013,7 +1140,14 @@ git ls-files | grep -E '(^|/)(\.env|.*\.log|target/|dist/)' || echo "clean"
 | 工作单 | 目标 | 验收 |
 |---|---|---|
 | W6-1 | 审计日志 + 提效看板 + traceId 全链路 | 跨范围读审计可查，traceId 串联 |
-| W6-2 | 容器化 + README + 接口文档 + MCP + 演示脚本 | `docker compose up` 起四服务，三条主线可演示 |
+| W6-2 | 容器化 + README + 接口文档 + MCP + 演示脚本 | `docker compose up` 起四服务，四条主线可演示 |
+
+### 演示主线清单（四条）
+
+1. **导入 → 无损重构 → 归档**：展示结构化重构 + 保真度。
+2. **低置信 → Agent 补救 → 人工确认**：展示 Agent 闭环。
+3. **任务书 → Agent 识别 → 分发回执**：展示任务协同。
+4. **导入 → 下发 → 下级确认 → 只读查看 → 撤销**（D4 新增）：展示文档下发与分享的区分。
 
 > **保底切线**（阶段 10 保留）：若 W3 末 Agent 效果不达标，冻结 Agent 自动写库（降级为"只诊断不写库"）；若 W5 协同做不完，会话只保留"任务会话 + 系统消息"。
 
@@ -1045,7 +1179,7 @@ git ls-files | grep -E '(^|/)(\.env|.*\.log|target/|dist/)' || echo "clean"
 | 7 | 任务协同 | items_json 数组；三种分发；完成率口径；Markdown 周报；主管确认后发布 |
 | 8 | 会话通知 | WS+增量拉取；系统消息自动写；游标算未读；成员由业务对象推导 |
 | 9 | 非功能 | 应用内事件起步；真实压测 20 并发；AES 加密+脱敏；traceId 全链路；compose 四服务 |
-| 10 | 闭环验收 | 错误码表；5 领域事件；前端主链路；compose 配置；三条演示主线 |
+| 10 | 闭环验收 | 错误码表；5 领域事件；前端主链路；compose 配置；三条演示主线（补充后四条，见第 15 章） |
 
 ---
 
@@ -1064,4 +1198,4 @@ git ls-files | grep -E '(^|/)(\.env|.*\.log|target/|dist/)' || echo "clean"
 
 ---
 
-*文档状态：v1.0 · 依据 DESIGN.md v1.0 设计定稿 · 开发可执行方案*
+*文档状态：v1.4 · 依据 DESIGN.md v1.4 设计定稿 · 下发/分享设计 D1-D4 已确认（工作单拆分待确认）*
