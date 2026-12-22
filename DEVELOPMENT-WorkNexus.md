@@ -15,7 +15,7 @@
 |---|---|---|
 | 1.3 目标 | 关键字段 F1 ≥ 0.95、字段级召回率 | 核心指标 = **保真度**（原文片段→字段映射覆盖率），F1 不再作核心指标（阶段 6） |
 | 6 章 AI 矩阵 | 字段结构化抽取"关键字段+置信度"、难例纠错 Agent | **原始信息全量结构化重构、无损**；Agent 是**统一处理层**（重构+例外+任务识别三场景）（阶段 3/5） |
-| 8 章可靠性 | 幂等键去重、原文件与快照不可变留存 | **不存原文件、不去重**；快照只存 Prompt/输出文本（阶段 1） |
+| 8 章可靠性 | 幂等键去重、原文件与快照不可变留存 | **保存原文件（V4 起 object_key）+ 不去重；快照留存 Prompt/输出文本**（阶段 1 决策，W7-1 修订） |
 | 8 章性能 | 结果缓存（同 hash + 同 schema 版本） | 缓存键改为 **document_id + Prompt/Schema 版本**，不按文件 hash（因不去重）（阶段 1） |
 | 10 章里程碑 | "抽取"字样 | 统一改为"重构"（阶段 3） |
 | 12 章简历简介 | "难例由 Agent 接管" | "Agent 统一处理（重构+例外补救+任务识别）"（阶段 5） |
@@ -648,7 +648,7 @@ public void onDocumentLifecycleChange(DocumentLifecycleEvent e) {
 ```java
 @Transactional // 同一事务提交（阶段 1）
 public ImportResult importDocument(ImportRequest req) {
-    // 1. 建 file_asset（只存元数据，不存原文件、不去重）
+    // 1. 建 file_asset（元数据 + V4 起 object_key；保存原文件、不去重）
     FileAsset asset = fileAssetRepo.save(buildAsset(req));
     // 2. 建 document（结构化文件导入时跳过）
     Document doc = null;
@@ -1192,6 +1192,7 @@ git ls-files | grep -E '(^|/)(\.env|.*\.log|target/|dist/)' || echo "clean"
 > - W6-2C commit `1ecc8ef`：`README.md`、`API.md`、`scripts/demo.sh` + `scripts/demo-fixture.sql`（幂等演示数据 dept 1-3 / role CEO-VP-STAFF / user 101-104 / workspace 1 / category 1）。实测：起 fat jar（:18090）跑 `BASE_URL=http://localhost:18090 bash scripts/demo.sh` 四条主线全过并输出 DEMO OK（导入-流水线-归档、classify-smart needHuman=true -> 人工改判写 eval_dataset、任务模板-任务书-发布-回执-周报、下发-确认-只读查看 200-撤销后 403 40302-反向下发 403 40303-审计四行），收尾 MCP tools/list 三工具与看板 200。
 > - 全量回归：`bash mvn-local.sh test` 全模块通过（117 domain + 52 api = 169 用例），BUILD SUCCESS。
 > - 已知未串联项（保留说明）：设计 10.2 的三类状态变更自动写 SYSTEM 会话消息仍未接入业务路径，通知只落 notification 表；演示主线 2 用 classify-smart 的 needHuman -> 人工改判路径展示，未走 Agent 自动补救子分支。
+> - W7-1 已翻转阶段 1 "不存原文件" 决策为保存原文件（MinIO 对象存储），并引入 V4 迁移（`file_asset.object_key` / `bucket`）与 `StorageService`（stub/MinIO）、`FileController`（上传/预签名下载/元数据）。
 
 ### 演示主线清单（四条）
 
@@ -1252,7 +1253,7 @@ git ls-files | grep -E '(^|/)(\.env|.*\.log|target/|dist/)' || echo "clean"
 
 | 阶段 | 主题 | 一句话结论 |
 |---|---|---|
-| 1 | 数据地基 | 原文件不存、不去重；三表同事务；import_operation 持久化；缺表补齐 |
+| 1 | 数据地基 | 原文件入 MinIO、不去重；三表同事务；import_operation 持久化；缺表补齐 |
 | 2 | 权限组织 | 可配置树状角色 + CEO；两棵树；继承+裁剪；approval/position 表；递归无层级限制 |
 | 3 | 主干流水线 | LLM/Agent 主干必经；两模式分叉；VALIDATE 查信息无损；保真度；状态机规则 |
 | 4 | 分类归档 | 结构化条件表达式存 JSON；多规则按 sort 取第一条；三级策略；主分类树+多维标签 |

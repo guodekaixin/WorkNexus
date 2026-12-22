@@ -10,6 +10,10 @@ spring:
     password: ${DB_PASSWORD}
   flyway:
     enabled: true
+  servlet:
+    multipart:
+      max-file-size: 200MB
+      max-request-size: 200MB
 
 worknexus:
   model:
@@ -18,3 +22,10 @@ worknexus:
     api-key: ${LLM_API_KEY:}
     model-large: ${LLM_MODEL_LARGE:}
     model-small: ${LLM_MODEL_SMALL:}
+  storage:
+    provider: ${STORAGE_PROVIDER:stub}
+    endpoint: ${MINIO_ENDPOINT:http://localhost:9000}
+    access-key: ${MINIO_ROOT_USER:}
+    secret-key: ${MINIO_ROOT_PASSWORD:}
+    bucket: ${MINIO_BUCKET:worknexus}
+    max-file-size: ${STORAGE_MAX_FILE_SIZE:209715200}
