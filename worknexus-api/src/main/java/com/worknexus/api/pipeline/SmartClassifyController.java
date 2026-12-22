@@ -1,5 +1,6 @@
 package com.worknexus.api.pipeline;
 
+import com.worknexus.common.TraceContext;
 import com.worknexus.pipeline.ClassifyStage;
 import com.worknexus.pipeline.ParseStage;
 import com.worknexus.pipeline.ProgressHub;
@@ -33,8 +34,12 @@ public class SmartClassifyController {
 
     @PostMapping("/classify-smart")
     public SmartClassifyResponse classifySmart(@RequestBody SmartClassifyRequest request) {
+        String traceId = request.traceId();
+        if (traceId == null || traceId.isBlank()) {
+            traceId = TraceContext.current();
+        }
         SmartClassifyService.SmartClassifyResult result =
-                smartClassifyService.classify(request.dataRecordId(), request.traceId());
+                smartClassifyService.classify(request.dataRecordId(), traceId);
         return new SmartClassifyResponse(
                 result.categoryId(),
                 result.basisType(),

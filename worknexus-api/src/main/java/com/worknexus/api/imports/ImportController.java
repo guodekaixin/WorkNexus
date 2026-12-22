@@ -1,5 +1,6 @@
 package com.worknexus.api.imports;
 
+import com.worknexus.common.TraceContext;
 import com.worknexus.domain.imports.ImportRequest;
 import com.worknexus.domain.imports.ImportResult;
 import com.worknexus.infra.imports.DocumentImportedRecorder;
@@ -29,6 +30,10 @@ public class ImportController {
 
     @PostMapping
     public ImportResult importDocument(@RequestBody ImportRequest request) {
+        String traceId = request.getTraceId();
+        if (traceId == null || traceId.isBlank()) {
+            request.setTraceId(TraceContext.current());
+        }
         return importService.importDocument(request);
     }
 }

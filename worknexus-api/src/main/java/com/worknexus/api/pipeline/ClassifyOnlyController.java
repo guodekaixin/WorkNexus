@@ -1,5 +1,6 @@
 package com.worknexus.api.pipeline;
 
+import com.worknexus.common.TraceContext;
 import com.worknexus.pipeline.ClassifyOnlyService;
 import com.worknexus.pipeline.ParseStage;
 import com.worknexus.pipeline.ProgressHub;
@@ -32,7 +33,11 @@ public class ClassifyOnlyController {
 
     @PostMapping("/classify-only")
     public Map<String, Long> runClassifyOnly(@RequestBody ClassifyOnlyRequest request) {
-        Long taskId = classifyOnlyService.runClassifyOnly(request.dataRecordId(), request.traceId());
+        String traceId = request.traceId();
+        if (traceId == null || traceId.isBlank()) {
+            traceId = TraceContext.current();
+        }
+        Long taskId = classifyOnlyService.runClassifyOnly(request.dataRecordId(), traceId);
         return Map.of("taskId", taskId);
     }
 

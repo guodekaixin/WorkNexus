@@ -1,5 +1,6 @@
 package com.worknexus.api.pipeline;
 
+import com.worknexus.common.TraceContext;
 import com.worknexus.pipeline.ArchiveStage;
 import com.worknexus.pipeline.ClassifyStage;
 import com.worknexus.pipeline.ParseStage;
@@ -50,7 +51,11 @@ public class PipelineController {
 
     @PostMapping("/full")
     public Map<String, Long> runFull(@RequestBody FullPipelineRequest request) {
-        Long taskId = pipelineOrchestrator.runFullPipeline(request.dataRecordId(), request.traceId());
+        String traceId = request.traceId();
+        if (traceId == null || traceId.isBlank()) {
+            traceId = TraceContext.current();
+        }
+        Long taskId = pipelineOrchestrator.runFullPipeline(request.dataRecordId(), traceId);
         return Map.of("taskId", taskId);
     }
 
