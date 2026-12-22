@@ -57,7 +57,7 @@ public class PipelineOrchestrator {
 
         transition(taskId, TaskStatus.AGENT_RECONSTRUCTING);
         String reconstructed = runStep(
-                taskId, "RECONSTRUCT", 40, () -> reconstructStage.reconstruct(parsed));
+                taskId, "RECONSTRUCT", 40, () -> reconstructStage.reconstruct(parsed, taskId));
 
         transition(taskId, TaskStatus.VALIDATING);
         ValidateResult validateResult = runStep(
