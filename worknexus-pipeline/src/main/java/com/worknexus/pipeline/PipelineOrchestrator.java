@@ -1,11 +1,14 @@
 package com.worknexus.pipeline;
 
+import com.worknexus.domain.agent.TriggerReason;
 import com.worknexus.domain.pipeline.ParsedDoc;
 import com.worknexus.domain.pipeline.ValidateResult;
 import com.worknexus.domain.state.PipelineCode;
 import com.worknexus.domain.state.ProcessTask;
 import com.worknexus.domain.state.TaskStateMachine;
 import com.worknexus.domain.state.TaskStatus;
+import com.worknexus.pipeline.agent.AgentRunResult;
+import com.worknexus.pipeline.agent.AgentRuntime;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.util.function.Supplier;
@@ -17,11 +20,14 @@ import org.springframework.stereotype.Service;
 /**
  * FULL_PIPELINE 主干编排：PENDING -> PARSING -> AGENT_RECONSTRUCTING -> VALIDATING
  * -> CLASSIFYING -> ARCHIVED -> DONE，每步写 task_step 并通过 ProgressHub 推送进度。
+ * VALIDATE 失败时以 EXCEPTION 触发 Agent 重跑重构，最多重试 2 次，仍失败转人工复核。
  */
 @Service
 public class PipelineOrchestrator {
 
     private static final String OPERATOR_SYSTEM = "SYSTEM";
+    private static final String OPERATOR_MANUAL_REVIEW = "system";
+    private static final int MAX_VALIDATE_RETRIES = 2;
 
     private final JdbcTemplate jdbcTemplate;
     private final ParseStage parseStage;
@@ -30,6 +36,7 @@ public class PipelineOrchestrator {
     private final ClassifyStage classifyStage;
     private final ArchiveStage archiveStage;
     private final ProgressHub progressHub;
+    private final AgentRuntime agentRuntime;
     private final TaskStateMachine stateMachine = new TaskStateMachine();
 
     public PipelineOrchestrator(
@@ -39,7 +46,8 @@ public class PipelineOrchestrator {
             ValidateStage validateStage,
             ClassifyStage classifyStage,
             ArchiveStage archiveStage,
-            ProgressHub progressHub) {
+            ProgressHub progressHub,
+            AgentRuntime agentRuntime) {
         this.jdbcTemplate = jdbcTemplate;
         this.parseStage = parseStage;
         this.reconstructStage = reconstructStage;
@@ -47,6 +55,7 @@ public class PipelineOrchestrator {
         this.classifyStage = classifyStage;
         this.archiveStage = archiveStage;
         this.progressHub = progressHub;
+        this.agentRuntime = agentRuntime;
     }
 
     public Long runFullPipeline(Long dataRecordId, String traceId) {
@@ -62,8 +71,19 @@ public class PipelineOrchestrator {
         transition(taskId, TaskStatus.VALIDATING);
         ValidateResult validateResult = runStep(
                 taskId, "VALIDATE", 60, () -> validateStage.validate(parsed, reconstructed));
+        int retries = 0;
+        while (!validateResult.isValid() && retries < MAX_VALIDATE_RETRIES) {
+            retries++;
+            transition(taskId, TaskStatus.AGENT_RECONSTRUCTING);
+            AgentRunResult retryResult = agentRuntime.execute(
+                    parsed, TriggerReason.EXCEPTION, validateResult.getIssues(), taskId);
+            transition(taskId, TaskStatus.VALIDATING);
+            String retryReconstructed = retryResult.reconstructedText();
+            validateResult = validateStage.validate(parsed, retryReconstructed);
+        }
         if (!validateResult.isValid()) {
-            throw new IllegalStateException("validation failed: " + validateResult.getErrors());
+            moveToManualReview(taskId, dataRecordId);
+            return taskId;
         }
 
         transition(taskId, TaskStatus.CLASSIFYING);
@@ -76,6 +96,19 @@ public class PipelineOrchestrator {
         transition(taskId, TaskStatus.DONE);
         jdbcTemplate.update("UPDATE process_task SET finished_at = NOW() WHERE id = ?", taskId);
         return taskId;
+    }
+
+    private void moveToManualReview(Long taskId, Long dataRecordId) {
+        transition(taskId, TaskStatus.MANUAL_REVIEW, OPERATOR_MANUAL_REVIEW);
+        Long documentId = jdbcTemplate.queryForObject(
+                "SELECT document_id FROM data_record WHERE id = ?", Long.class, dataRecordId);
+        jdbcTemplate.update(
+                "INSERT INTO review_queue (document_id, data_record_id, reason, status, created_at) "
+                        + "VALUES (?, ?, 'AGENT_FAIL', 'PENDING', NOW())",
+                documentId, dataRecordId);
+        jdbcTemplate.update(
+                "UPDATE process_task SET status = ?, finished_at = NOW() WHERE id = ?",
+                TaskStatus.MANUAL_REVIEW.name(), taskId);
     }
 
     private Long insertProcessTask(Long dataRecordId, String traceId) {
@@ -102,11 +135,15 @@ public class PipelineOrchestrator {
     }
 
     private void transition(Long taskId, TaskStatus next) {
+        transition(taskId, next, OPERATOR_SYSTEM);
+    }
+
+    private void transition(Long taskId, TaskStatus next, String operator) {
         String currentStatus = jdbcTemplate.queryForObject(
                 "SELECT status FROM process_task WHERE id = ?", String.class, taskId);
         ProcessTask task = new ProcessTask(
                 taskId, PipelineCode.FULL_PIPELINE, TaskStatus.valueOf(currentStatus));
-        stateMachine.transition(task, next, OPERATOR_SYSTEM);
+        stateMachine.transition(task, next, operator);
         jdbcTemplate.update(
                 "UPDATE process_task SET status = ? WHERE id = ?", task.getStatus().name(), taskId);
     }
