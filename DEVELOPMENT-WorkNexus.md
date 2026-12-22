@@ -1214,7 +1214,7 @@ git ls-files | grep -E '(^|/)(\.env|.*\.log|target/|dist/)' || echo "clean"
 | B-3 | Redis / MinIO 实际接入 | MinIO **W7-1..W7-4 已完成**（对象存储 + 上传/下载/导入/快照/附件）；**用户决定 Redis 不做** | MinIO 已关闭，Redis 不再排期 |
 | B-4 | Qdrant 相似检索 / 经验库向量检索 | 未接；已有 `SearchSimilarDocsTool` 为返回 0 匹配的桩，`experience_case` 表按 doc_type/failure_pattern 精确匹配 | **已排 W8-2**，embedding 改用中文优化的 BGE-small-zh（512 维） |
 | B-5 | 20 并发导入压测与 P95 / Prometheus 指标暴露 | 未做；看板 P95 目前读 `process_task` 自己算 | **已排 W8-3**；Redis 已排除 |
-| B-6 | `document_distribution.acl_id` 指向的分享记录仅在 accept 时生成，未做 share 到期定时回收任务 | `hasExplicitGrant` 查询时判过期，无定时任务 | **用户拍板要做，已排 W8-1** |
+| B-6 | `document_distribution.acl_id` 指向的分享记录仅在 accept 时生成，未做 share 到期定时回收任务 | **W8-1 已完成（提交 `88755e4`）**：`AclExpiryService` 定时/手动回收，`ACL_EXPIRE` 审计落库 | 已关闭 |
 
 ### W7 - 对象存储（大档）+ 验收补强（全部完成）
 
@@ -1249,9 +1249,11 @@ git ls-files | grep -E '(^|/)(\.env|.*\.log|target/|dist/)' || echo "clean"
 
 | 工作单 | 目标 | 关键改动 | 状态 |
 |---|---|---|---|
-| W8-1 | B-6 ACL 到期定时回收 | `AclExpiryService` 批量把到期 `document_acl` 从 ACTIVE 转 EXPIRED 并写 `ACL_EXPIRE` 审计；`@EnableScheduling` 定时扫描 + `POST /api/documents/acl/expire` 手动触发；查询时判过期保留双保险 | **已建工作单 `docs/W8-1-TASK.md`，待开工** |
+| W8-1 | B-6 ACL 到期定时回收 | `AclExpiryService` 批量把到期 `document_acl` 从 ACTIVE 转 EXPIRED 并写 `ACL_EXPIRE` 审计；`@EnableScheduling` 定时扫描 + `POST /api/documents/acl/expire` 手动触发；查询时判过期保留双保险 | **已完成（commit `88755e4`）** |
 | W8-2 | Qdrant 相似检索（已排期） | `EmbeddingService` 封装本地中文 BGE-small-zh（512 维，langchain4j 依赖，权重随 Maven 下载）；`VectorStoreService` 走 Qdrant REST（stub/qdrant 双 provider）；`SearchSimilarDocsTool` 替换 0 匹配桩；复核经验案例与归档文档向量化；compose 加 qdrant 服务；10 条标注样本 recall@3 >= 0.6 | **已建工作单 `docs/W8-2-TASK.md`，待开工** |
 | W8-3 | 压测与 Prometheus（已排期） | actuator + micrometer-registry-prometheus 暴露 `/actuator/prometheus`；`scripts/loadtest.sh` 20 并发导入压测，输出 P50/P95/P99、错误率、吞吐 JSON；业务看板 `/api/metrics/efficiency` 保留 | **已建工作单 `docs/W8-3-TASK.md`，待开工** |
+
+> **W8-1 已完成（2026-12-22，commit `88755e4`）**：`AclExpiryService` 批量把到期 ACTIVE 授权转 EXPIRED 并逐条写 `ACL_EXPIRE` 审计，`@EnableScheduling` 默认 60 秒扫描，`POST /api/documents/acl/expire` 手动触发；查询时判过期保留双保险。PM 验收：`bash mvn-local.sh test` 191 用例全绿（117 domain + 74 api，含 AclExpiryIntegrationTest 4 例）；起 fat jar 跑 `bash scripts/demo.sh` 输出 `DEMO OK`，新增 ACL 段实测 `expiredCount=1` 且到期回收后 `GET /api/documents/{id}/view?userId=104` 返回 403/40302；进程已清理。委派过程中生成的临时 `DemoRunnerTempTest.java` 已由 PM 删除，未入仓。
 
 ---
 
