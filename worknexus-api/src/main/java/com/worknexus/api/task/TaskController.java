@@ -2,6 +2,8 @@ package com.worknexus.api.task;
 
 import com.worknexus.infra.files.FileAssetService;
 import com.worknexus.infra.storage.StorageConfig;
+import com.worknexus.pipeline.chat.ConversationService;
+import com.worknexus.pipeline.chat.SystemMessageService;
 import com.worknexus.pipeline.task.TaskService;
 import java.util.List;
 import java.util.Map;
@@ -21,7 +23,13 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequestMapping("/api/tasks")
-@Import({TaskService.class, FileAssetService.class, StorageConfig.class})
+@Import({
+        TaskService.class,
+        SystemMessageService.class,
+        ConversationService.class,
+        FileAssetService.class,
+        StorageConfig.class
+})
 public class TaskController {
 
     private static final MediaType TEXT_MARKDOWN =

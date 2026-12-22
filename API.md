@@ -72,6 +72,16 @@
 | POST | `/api/chat/conversations/{id}/messages` | Path：`id`；Body：`senderId`(Long，可空，默认 1)、`content`(String)、`msgType`(String，可空，`TEXT`/`FILE`/`SYSTEM`)、`fileAssetId`(Long，`msgType=FILE` 时必填) | 发送消息并向订阅者推送；`msgType=FILE` 时校验 `fileAssetId` 对应的 `file_asset` 存在且 `object_key` 非空（缺失、为空或不存在均返回 400），写 `FILE_ATTACH` 审计（`operator_id=senderId`、`target_type='FILE'`），推送 payload 带 `fileUrl`；`msgType=FILE` 返回 `{"messageId": Long, "fileAssetId": Long, "fileUrl": String}`，其它类型返回 `{"messageId": Long}` |
 | PUT | `/api/chat/conversations/{id}/read` | Path：`id`；Body：`msgId`(Long) | 推进已读游标；返回 `{"status": "OK"}` |
 
+**业务状态变更自动写入 SYSTEM 消息**
+
+以下三类状态变更会自动以 `msg_type='SYSTEM'`、`sender_id=NULL` 写入对应绑定会话，可通过 `GET /api/chat/conversations/{id}/messages` 查询（`type` 仅允许 `TASK`/`DOC`/`REVIEW`，其它值忽略）：
+
+- 重构完成：`FULL_PIPELINE` 流转到 `DONE` 且写入 `finished_at` 后，向 `TASK` 会话（`ref_id=taskId`）写入「重构完成：任务 {taskId} 已归档，流水线 DONE」；
+- 任务发布：任务书发布成功（生成 `task_assignment` 与通知后），向 `TASK` 会话（`ref_id=bookId`）写入「任务发布：任务书 {bookId} 已发布给 {n} 人」；
+- 复核结果：人工复核 `submit` / `approve-agent` 完成状态更新与副表写入后，向 `REVIEW` 会话（`ref_id=reviewId`）写入「复核结果：复核单 {reviewId} 已改判为人工结果」或「复核结果：复核单 {reviewId} 已批准 Agent 建议」。
+
+SYSTEM 消息会话标题为 `SYSTEM-{type}-{refId}`，写入失败只记录告警日志，不阻断业务主流程（不影响业务事务提交）。
+
 **WebSocket `/ws/notify`**
 
 - 连接：`ws://localhost:8080/ws/notify`（v1 演示口径不强制认证，允许全部 origin）。

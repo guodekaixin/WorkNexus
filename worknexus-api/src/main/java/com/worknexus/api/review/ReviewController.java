@@ -1,6 +1,10 @@
 package com.worknexus.api.review;
 
+import com.worknexus.infra.files.FileAssetService;
+import com.worknexus.infra.storage.StorageConfig;
 import com.worknexus.pipeline.ReviewService;
+import com.worknexus.pipeline.chat.ConversationService;
+import com.worknexus.pipeline.chat.SystemMessageService;
 import java.util.List;
 import org.springframework.context.annotation.Import;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -16,7 +20,13 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequestMapping("/api/reviews")
-@Import(ReviewService.class)
+@Import({
+        ReviewService.class,
+        SystemMessageService.class,
+        ConversationService.class,
+        FileAssetService.class,
+        StorageConfig.class
+})
 public class ReviewController {
 
     private final ReviewService reviewService;

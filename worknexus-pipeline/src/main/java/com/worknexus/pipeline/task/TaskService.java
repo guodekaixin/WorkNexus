@@ -1,6 +1,7 @@
 package com.worknexus.pipeline.task;
 
 import com.worknexus.infra.files.FileAssetService;
+import com.worknexus.pipeline.chat.SystemMessageService;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.sql.Types;
@@ -31,11 +32,16 @@ public class TaskService {
 
     private final JdbcTemplate jdbcTemplate;
     private final FileAssetService fileAssetService;
+    private final SystemMessageService systemMessageService;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
-    public TaskService(JdbcTemplate jdbcTemplate, FileAssetService fileAssetService) {
+    public TaskService(
+            JdbcTemplate jdbcTemplate,
+            FileAssetService fileAssetService,
+            SystemMessageService systemMessageService) {
         this.jdbcTemplate = jdbcTemplate;
         this.fileAssetService = fileAssetService;
+        this.systemMessageService = systemMessageService;
     }
 
     @Transactional
@@ -194,6 +200,10 @@ public class TaskService {
         jdbcTemplate.update(
                 "UPDATE task_book SET status = ?, published_at = NOW() WHERE id = ?",
                 BOOK_STATUS_PUBLISHED, bookId);
+
+        systemMessageService.post(
+                "TASK", bookId,
+                "任务发布：任务书 " + bookId + " 已发布给 " + targetUsers.size() + " 人");
 
         return new PublishResult(
                 bookId, BOOK_STATUS_PUBLISHED, targetUsers.size(),

@@ -1,5 +1,6 @@
 package com.worknexus.pipeline;
 
+import com.worknexus.pipeline.chat.SystemMessageService;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.sql.Types;
@@ -23,9 +24,11 @@ public class ReviewService {
     private static final String EVAL_SOURCE_HUMAN_REVIEW = "人工复核回流";
 
     private final JdbcTemplate jdbcTemplate;
+    private final SystemMessageService systemMessageService;
 
-    public ReviewService(JdbcTemplate jdbcTemplate) {
+    public ReviewService(JdbcTemplate jdbcTemplate, SystemMessageService systemMessageService) {
         this.jdbcTemplate = jdbcTemplate;
+        this.systemMessageService = systemMessageService;
     }
 
     public List<ReviewItem> listPending(String status) {
@@ -81,6 +84,9 @@ public class ReviewService {
                     ruleExpr, correctedCategoryId);
         }
 
+        systemMessageService.post(
+                "REVIEW", reviewId, "复核结果：复核单 " + reviewId + " 已改判为人工结果");
+
         return new SubmitResult(STATUS_HANDLED, evalDatasetId);
     }
 
@@ -90,6 +96,8 @@ public class ReviewService {
         jdbcTemplate.update(
                 "UPDATE review_queue SET status = 'APPROVED', handled_at = NOW() WHERE id = ?",
                 reviewId);
+        systemMessageService.post(
+                "REVIEW", reviewId, "复核结果：复核单 " + reviewId + " 已批准 Agent 建议");
         return new SubmitResult(STATUS_APPROVED, null);
     }
 

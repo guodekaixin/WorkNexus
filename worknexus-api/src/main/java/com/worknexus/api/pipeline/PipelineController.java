@@ -1,6 +1,7 @@
 package com.worknexus.api.pipeline;
 
 import com.worknexus.common.TraceContext;
+import com.worknexus.infra.files.FileAssetService;
 import com.worknexus.infra.storage.StorageConfig;
 import com.worknexus.pipeline.ArchiveStage;
 import com.worknexus.pipeline.ClassifyStage;
@@ -10,6 +11,8 @@ import com.worknexus.pipeline.ProgressHub;
 import com.worknexus.pipeline.ReconstructStage;
 import com.worknexus.pipeline.SnapshotService;
 import com.worknexus.pipeline.ValidateStage;
+import com.worknexus.pipeline.chat.ConversationService;
+import com.worknexus.pipeline.chat.SystemMessageService;
 import java.util.Map;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
@@ -29,6 +32,9 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 @RequestMapping("/api/pipeline")
 @Import({
         PipelineOrchestrator.class,
+        SystemMessageService.class,
+        ConversationService.class,
+        FileAssetService.class,
         ProgressHub.class,
         ParseStage.class,
         ReconstructStage.class,

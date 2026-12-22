@@ -9,6 +9,7 @@ import com.worknexus.domain.state.TaskStateMachine;
 import com.worknexus.domain.state.TaskStatus;
 import com.worknexus.pipeline.agent.AgentRunResult;
 import com.worknexus.pipeline.agent.AgentRuntime;
+import com.worknexus.pipeline.chat.SystemMessageService;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.util.function.Supplier;
@@ -38,6 +39,7 @@ public class PipelineOrchestrator {
     private final ProgressHub progressHub;
     private final AgentRuntime agentRuntime;
     private final SnapshotService snapshotService;
+    private final SystemMessageService systemMessageService;
     private final TaskStateMachine stateMachine = new TaskStateMachine();
 
     public PipelineOrchestrator(
@@ -49,7 +51,8 @@ public class PipelineOrchestrator {
             ArchiveStage archiveStage,
             ProgressHub progressHub,
             AgentRuntime agentRuntime,
-            SnapshotService snapshotService) {
+            SnapshotService snapshotService,
+            SystemMessageService systemMessageService) {
         this.jdbcTemplate = jdbcTemplate;
         this.parseStage = parseStage;
         this.reconstructStage = reconstructStage;
@@ -59,6 +62,7 @@ public class PipelineOrchestrator {
         this.progressHub = progressHub;
         this.agentRuntime = agentRuntime;
         this.snapshotService = snapshotService;
+        this.systemMessageService = systemMessageService;
     }
 
     public Long runFullPipeline(Long dataRecordId, String traceId) {
@@ -98,6 +102,8 @@ public class PipelineOrchestrator {
 
         transition(taskId, TaskStatus.DONE);
         jdbcTemplate.update("UPDATE process_task SET finished_at = NOW() WHERE id = ?", taskId);
+        systemMessageService.post(
+                "TASK", taskId, "重构完成：任务 " + taskId + " 已归档，流水线 DONE");
         return taskId;
     }
 
