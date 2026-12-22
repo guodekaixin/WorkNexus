@@ -1209,14 +1209,14 @@ git ls-files | grep -E '(^|/)(\.env|.*\.log|target/|dist/)' || echo "clean"
 
 | 编号 | 事项 | 现状 | 为什么没进 W6 |
 |---|---|---|---|
-| B-1 | 设计 10.2：重构完成/任务发布/复核结果三类状态变更自动写 SYSTEM 会话消息 | 通知只落 `notification` 表，会话消息需手工 POST | **已排入 W7-5** |
-| B-2 | 演示主线 2 的 Agent 自动补救子分支 | 演示走 classify-smart `needHuman -> 人工改判`；Agent 自动重试分支有实现和测试，但演示脚本未走 | **已排入 W7-6** |
-| B-3 | Redis / MinIO 实际接入 | 仅 compose 占位与具名卷，代码零引用；生产链路只用 MySQL | MinIO **已排入 W7-1..W7-4**（大档）；Redis 仍未排期 |
+| B-1 | 设计 10.2：重构完成/任务发布/复核结果三类状态变更自动写 SYSTEM 会话消息 | **W7-5 已完成（提交 `2e4a815`）**：`SystemMessageService` 自动写 TASK/REVIEW 绑定会话并补业务成员 | 已关闭 |
+| B-2 | 演示主线 2 的 Agent 自动补救子分支 | **W7-6 已完成（提交 `e19f250`）**：demo 主线 2B 用非法 doc_type 触发 EXCEPTION 补救并打印 agent_run/agent_step 证据 | 已关闭 |
+| B-3 | Redis / MinIO 实际接入 | MinIO **W7-1..W7-4 已完成**（对象存储 + 上传/下载/导入/快照/附件）；Redis 仍未排期 | MinIO 已关闭，Redis 未排期 |
 | B-4 | Qdrant 相似检索 / 经验库向量检索 | 未接 | 设计列为后续增强，未排期 |
 | B-5 | 20 并发导入压测与 P95 / Prometheus 指标暴露 | 未做；看板 P95 目前读 `process_task` 自己算 | 属设计 11.2/11.3 的性能与监控增强 |
 | B-6 | `document_distribution.acl_id` 指向的分享记录仅在 accept 时生成，未做 share 到期定时回收任务 | `hasExplicitGrant` 查询时判过期，无定时任务 | 查询时判过期已满足 ACL 语义，定时清理属运维增强 |
 
-### W7 - 对象存储（大档）+ 验收补强（规划中，未开工）
+### W7 - 对象存储（大档）+ 验收补强（全部完成）
 
 > 决策（2026-12-22）：翻转阶段 1 "原文件不保存" 为 "保存原文件 + 留存 Prompt/输出快照"，并纳入 MinIO 大档：原文件上传下载、导入链路打通、快照留存、回执/聊天附件，同时补收 W6 漏收的 B-1/B-2。Redis 与 Qdrant 暂不排期。
 >
@@ -1239,6 +1239,7 @@ git ls-files | grep -E '(^|/)(\.env|.*\.log|target/|dist/)' || echo "clean"
 > **W7-3 已完成（2026-12-22，commit `d510dcd`）**：`SnapshotService`（内容寻址 key `snapshots/{taskId}/{step}-{sha256前12位}.json`，序列化失败降级 String.valueOf，存储写失败 best-effort 不挂主链路）+ `PipelineOrchestrator.runStep` 成功/失败两路径均写快照并落 `task_step.snapshot_key` + `GET /api/tasks/{taskId}/snapshots/{step}` 读回接口 + `API.md` 更新。PM 验收：`bash mvn-local.sh test` 180 用例全绿（117 domain + 63 api，含 SnapshotIntegrationTest 3 例、AgentRuntimeIntegrationTest、PipelineIntegrationTest）；起 fat jar 跑 demo 输出 `DEMO OK`，实查 `GET /api/tasks/456/snapshots/RECONSTRUCT` 返回 `snapshots/456/RECONSTRUCT-e0938a62d9a4.json` 与完整输出 JSON。
 > **W7-4 已完成（2026-12-22，commit `71701fe`）**：`FileAssetService`（校验 object_key 非空、兼容旧纯文件名附件、预签名、写 `FILE_ATTACH`/`FILE_URL_READ` 审计）；`TaskService.submitReceipt` 校验 attachments 中的 `fileAssetId`；`ConversationService` 对 FILE 消息强制 `fileAssetId` 并给 `MessageItem` 增加 `fileUrl`；`FileController./url` 可选 userId 与访问审计；`API.md` 同步。PM 验收：`bash mvn-local.sh test` 184 用例全绿（117 domain + 67 api，含 AttachmentIntegrationTest 4 例）；起 fat jar 跑 demo `DEMO OK`，真实上传 PNG(asset 675) -> 会话 138 发 FILE 消息 161 -> 返回 fileUrl 且 `GET messages` 读回同 URL。
 > **W7-5 已完成（2026-12-22，commit `2e4a815`）**：B-1 补收：`SystemMessageService` 对重构完成（PipelineOrchestrator DONE）、任务发布（TaskService.publishBook）、复核结果（ReviewService.submit/approveAgent）自动写 SYSTEM 消息到 TASK/REVIEW 绑定会话，按业务 assignee/uploader 补会话成员，失败只记日志不阻断主链路，`API.md` 同步。PM 验收：`bash mvn-local.sh test` 188 用例全绿（117 domain + 71 api，含 SystemMessageIntegrationTest 4 例）；起 fat jar 跑 demo `DEMO OK`，HTTP 实测 `POST /api/chat/conversations` 加入 TASK/251 会话后 `GET messages` 返回 SYSTEM「任务发布：任务书 251 已发布给 1 人」。
+> **W7-6 已完成（2026-12-22，commit `e19f250`）**：B-2 补收与收官：`scripts/demo.sh` 主线 2B 导入非法数字 doc_type，实测 `agent_run.trigger_reason=EXCEPTION`、`agent_step=2`、任务转 MANUAL_REVIEW，并打印 `VALIDATE` 快照；主线 1 增加预签名 URL 真实下载 + `cmp` 字节一致断言与 `RECONSTRUCT` 快照展示；`FileController` 补 stub 内存对象下载端点；`docker-compose.yml` 的 app 默认接 compose MinIO；`AgentRemediationIntegrationTest` 与 `StorageIntegrationTest` 新用例。PM 验收：`bash mvn-local.sh test` 190 用例全绿（117 domain + 73 api）；`bash -n scripts/demo.sh` 通过；起 fat jar 跑 `BASE_URL=http://localhost:18090 bash scripts/demo.sh` 输出 `DEMO OK` 且含「下载字节一致 sizeBytes=36」「trigger_reason=EXCEPTION, agent_step=2」「RECONSTRUCT/VALIDATE snapshotKey」；compose app/mysql/minio 三服务 Up（宿主 6380 被其他项目的 redis 占用，等效起 `worknexus-redis-alt` 于 6381 并 Up），另起 fat jar `STORAGE_PROVIDER=minio` 连 compose MinIO 实测上传 28B 文本 -> 预签名 URL -> 下载字节一致；容器与进程均已清理。至此 W7 六单全部完成，B-1/B-2 与 MinIO(B-3) 关闭，Redis/Qdrant/压测/ACL 回收仍未排期。
 
 ---
 
