@@ -1175,8 +1175,13 @@ git ls-files | grep -E '(^|/)(\.env|.*\.log|target/|dist/)' || echo "clean"
 | 工作单 | 目标 | 验收 |
 |---|---|---|
 | W6-1 | 审计日志 + 提效看板 + traceId 全链路 | 跨范围读审计可查，traceId 串联 |
-| W6-2 | 容器化 + README + 接口文档 + MCP + 演示脚本 | `docker compose up` 起四服务，四条主线可演示 |
-| W6-3 | 下发/分享：`document_distribution` 表 + 状态机 + 方向校验 + accept/reject/revoke + 通知审计 | 下发→确认→只读查看→撤销全链路测试；40303 方向校验拒绝；第 4 条主线可演示 |
+| W6-3A | V3 `document_acl` 表 + AclService + 分享接口 + 方向校验 40303 + 统一异常处理 | ACL 授权/过期/回收 + 方向拒绝 40303 |
+| W6-3B | 下发状态机 + 回执 + 通知审计 + 副本撤销 + 只读查看 40302 | 下发→确认→只读查看→撤销全链路 |
+| W6-2A | fat jar + Dockerfile + docker-compose 四服务 + .env.example | `docker compose up` 四容器 Up、迁移成功 |
+| W6-2B | MCP Server（POST /mcp，三工具） | JSON-RPC initialize/tools/list/tools/call 用例 |
+| W6-2C | README + API.md + 演示脚本 + fixture | `bash scripts/demo.sh` 四条主线 DEMO OK |
+
+> 注：W6 实施时由原 3 单拆为 6 单（W6-3 因 ACL 表缺失拆 A/B，W6-2 因容器/MCP/文档脚本拆 A/B/C）；W1-W5 另有 LLM 接入补丁 1 单（`2d95e3f`）。合计交付 20 个工作单。
 
 > **W6 状态：已完成（2026-12-22）**。六单逐单验收、逐单提交推送。
 > - W6-1 commit `5caaeda`：`TraceContext`（worknexus-common）+ `TraceIdFilter`（读/写 X-Trace-Id，finally 清理）+ `AuditService`/`MetricsService`（worknexus-pipeline）+ `AuditController`（GET /api/audit-logs、POST /api/audit-logs/cross-scope-read）+ `MetricsController`（GET /api/metrics/efficiency）；4 个流水线/导入 Controller 的 traceId 缺省回落 `TraceContext.current()`。验收：GovernanceIntegrationTest 4 例。
@@ -1196,6 +1201,19 @@ git ls-files | grep -E '(^|/)(\.env|.*\.log|target/|dist/)' || echo "clean"
 4. **导入 → 下发 → 下级确认 → 只读查看 → 撤销**（D4 新增）：展示文档下发与分享的区分。
 
 > **保底切线**（阶段 10 保留）：若 W3 末 Agent 效果不达标，冻结 Agent 自动写库（降级为"只诊断不写库"）；若 W5 协同做不完，会话只保留"任务会话 + 系统消息"。
+
+### 未排期待办（W1-W6 外溢，未纳入 W6 验收）
+
+> 以下是已识别但**没有**排进 W1-W6 验收范围的项，均未实现、无 commit。需要做时再单独开工作单。
+
+| 编号 | 事项 | 现状 | 为什么没进 W6 |
+|---|---|---|---|
+| B-1 | 设计 10.2：重构完成/任务发布/复核结果三类状态变更自动写 SYSTEM 会话消息 | 通知只落 `notification` 表，会话消息需手工 POST | W6 验收只要求四条主线可演示，主线里没强制校验 SYSTEM 消息；属于 W5 遗留，当时已标注"留待 W6"，W6 实际未收 |
+| B-2 | 演示主线 2 的 Agent 自动补救子分支 | 演示走 classify-smart `needHuman -> 人工改判`；Agent 自动重试分支有实现和测试，但演示脚本未走 | 演示脚本按"稳定可跑"选择确定性路径 |
+| B-3 | Redis / MinIO 实际接入 | 仅 compose 占位与具名卷，代码零引用；生产链路只用 MySQL | 设计 v1 明确"不引入 Redis/MinIO/MQ"为范围锁定决策，四服务只是 compose 形态对齐 |
+| B-4 | Qdrant 相似检索 / 经验库向量检索 | 未接 | 设计列为后续增强 |
+| B-5 | 20 并发导入压测与 P95 / Prometheus 指标暴露 | 未做；看板 P95 目前读 `process_task` 自己算 | 属设计 11.2/11.3 的性能与监控增强 |
+| B-6 | `document_distribution.acl_id` 指向的分享记录仅在 accept 时生成，未做 share 到期定时回收任务 | `hasExplicitGrant` 查询时判过期，无定时任务 | 查询时判过期已满足 ACL 语义，定时清理属运维增强 |
 
 ---
 
