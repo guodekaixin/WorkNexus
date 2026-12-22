@@ -1,0 +1,167 @@
+# 知枢（WorkNexus）
+
+知枢（WorkNexus）是一个面向企业的智能协同与文档自动化平台：把文档导入、规则/模型/Agent 三级流水线分类归档、低置信人工复核、任务书下发与回执、文档受控下发与撤销串成一条可审计的闭环。
+
+## 六模块与依赖方向
+
+| 模块 | 职责 | 依赖 |
+| --- | --- | --- |
+| `worknexus-common` | 通用基础：traceId 上下文、业务拒绝异常等 | 无 |
+| `worknexus-domain` | 领域模型与规则：RBAC 组织/角色树与数据范围、任务状态机、导入契约、Agent 计划模型 | `common` |
+| `worknexus-infra` | 基础设施：JdbcTemplate 仓储、Flyway 迁移、CEO/角色种子初始化 | `common`、`domain` |
+| `worknexus-pipeline` | 核心业务：解析/重建/校验/分类/归档流水线、Agent Runtime 与工具、人工复核、任务书、文档下发与 ACL、会话、审计、指标 | `domain`、`infra` |
+| `worknexus-eval` | 评测跑批：保真度计算、六项指标与回归阻断 | `pipeline` |
+| `worknexus-api` | 入口与装配：REST Controller、WebSocket、MCP Server、全局异常处理与 traceId 过滤器 | `common`、`domain`、`infra`、`pipeline`、`eval` |
+
+依赖方向（只允许箭头方向依赖）：
+
+```text
+worknexus-api ──> worknexus-eval ──> worknexus-pipeline ──> worknexus-infra ──> worknexus-domain ──> worknexus-common
+      │                                   │                       │
+      └───────────────────────────────────┴───────────────────────┴──> common / domain / infra
+```
+
+## 技术栈
+
+- Spring Boot 4.2.0（Java 25）
+- MySQL 8.4
+- Flyway（`V1__init.sql`、`V2__seed_ceo.sql`、`V3__document_acl.sql`）
+- Spring `JdbcTemplate`
+- Spring WebSocket（`/ws/notify`）
+- MCP Server（JSON-RPC 2.0 子集，`POST /mcp`）
+- Maven 多模块构建
+
+## 快速开始
+
+### A. 本地运行
+
+```bash
+# 1. 准备环境变量（填入本地数据库等配置；不要把真实口令提交到仓库）
+cp .env.example .env
+
+# 2. 打包（跳过测试）
+bash mvn-local.sh -pl worknexus-api -am package -DskipTests
+
+# 3. 启动应用（默认端口 8080；.env 中 DB_URL 指向本地 MySQL，按实际端口调整）
+cd worknexus-api && bash ../mvn-local.sh spring-boot:run
+```
+
+启动后应用监听 `http://localhost:8080`。`mvn-local.sh` 会自动加载仓库根 `.env`，应用也会通过 `spring.config.import` 读取 `.env`。
+
+### B. 容器运行
+
+```bash
+# 先在 .env 中设置 MYSQL_ROOT_PASSWORD（docker-compose.yml 强制要求该变量）
+docker compose up -d --build
+```
+
+compose 启动四个服务：
+
+| 服务 | 端口映射 |
+| --- | --- |
+| `app` | `8081:8080`（容器内 8080，宿主机 8081） |
+| `mysql` | `3308:3306` |
+| `redis` | `6380:6379` |
+| `minio` | `9000:9000`、`9001:9001` |
+
+注意：compose 需要 `.env` 中的 `MYSQL_ROOT_PASSWORD`（缺失会直接报错退出）；`app` 会使用它作为数据库口令。容器内应用地址为 `http://localhost:8081`。
+
+## 环境变量
+
+| 变量名 | 含义 | 值 |
+| --- | --- | --- |
+| `MYSQL_ROOT_PASSWORD` | compose 中 MySQL root 口令（`app` 也用它连接数据库） | |
+| `DB_URL` | JDBC 连接串 | |
+| `DB_USER` | 数据库用户名 | |
+| `DB_PASSWORD` | 数据库口令（演示脚本未显式设置时会从 `.env` 读取） | |
+| `LLM_PROVIDER` | 模型网关实现：`stub`（离线默认）或 `http` | |
+| `LLM_BASE_URL` | 模型网关 HTTP 地址（`http` 模式使用） | |
+| `LLM_API_KEY` | 模型网关密钥（`http` 模式使用） | |
+| `LLM_MODEL_LARGE` | 大模型名称 | |
+| `LLM_MODEL_SMALL` | 小模型名称 | |
+| `MINIO_ROOT_USER` | MinIO 用户名 | |
+| `MINIO_ROOT_PASSWORD` | MinIO 口令 | |
+
+## 四条演示主线
+
+`scripts/demo.sh` 覆盖四条主线，并在结束时打印 `DEMO OK`：
+
+1. **导入 -> 流水线 -> 归档**：`POST /api/imports` -> `POST /api/pipeline/full` -> SSE 进度 -> 审计日志查询。
+2. **低置信 -> 人工确认**：导入未知类型文档 -> `POST /api/pipeline/classify-smart` 触发 `needHuman` -> 查询待复核队列 -> 提交人工改判并回流评测集。
+3. **任务书 -> 分发 -> 回执**：创建模板与任务书 -> 发布（按人）-> 提交回执 -> 更新进度 -> 查看汇总与周报。
+4. **下发 -> 确认 -> 只读查看 -> 撤销**：下发并生成副本 -> 接收 -> 只读查看（200）-> 撤销 -> 再查看（403）-> 反向下发（403 + 40303）-> 审计日志。
+
+运行方式：
+
+```bash
+# 默认连接 http://localhost:8080，MySQL 容器 worknexus-mysql，并从 .env 读取 DB_PASSWORD
+bash scripts/demo.sh
+
+# 常用覆盖项
+BASE_URL=http://localhost:8081 bash scripts/demo.sh
+DEMO_SKIP_FIXTURE=1 bash scripts/demo.sh
+DB_CONTAINER=my-mysql DB_PASSWORD='***' bash scripts/demo.sh
+```
+
+说明：
+
+- 脚本会先执行 `scripts/demo-fixture.sql` 幂等插入演示数据（不删除已有数据）；设置 `DEMO_SKIP_FIXTURE=1` 可跳过。
+- 脚本依赖 `curl`、`python`（或 `python3`）与 `docker exec` 访问 MySQL。
+- 每条主线打印请求与结果摘要；HTTP 状态不符合预期时会打印响应体并以非零状态退出。
+
+## MCP `/mcp` 调用示例
+
+```bash
+# 1. initialize
+curl -s -X POST http://localhost:8080/mcp \
+  -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}'
+
+# 2. tools/list（返回 submit_import / query_documents / create_task_draft）
+curl -s -X POST http://localhost:8080/mcp \
+  -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+
+# 3. tools/call（示例：按关键字查询文档）
+curl -s -X POST http://localhost:8080/mcp \
+  -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"query_documents","arguments":{"keyword":"Demo","limit":5}}}'
+```
+
+## 测试
+
+```bash
+bash mvn-local.sh test
+```
+
+集成测试基于 Spring Boot 测试上下文与 MySQL 数据库运行（需先配置 `.env`）。
+
+## 目录结构
+
+```text
+WorkNexus/
+├── pom.xml                     # Maven 聚合工程
+├── mvn-local.sh                # 本地 Maven 启动脚本（加载 .env）
+├── Dockerfile                  # 应用镜像
+├── docker-compose.yml          # app / mysql / redis / minio 四服务
+├── .env.example                # 环境变量样例（不含真实口令）
+├── README.md                   # 本文件
+├── API.md                      # 接口文档
+├── DESIGN.md                   # 设计文档
+├── DEVELOPMENT-WorkNexus.md    # 开发文档
+├── scripts/
+│   ├── demo.sh                 # 四条主线演示脚本
+│   └── demo-fixture.sql        # 演示数据（幂等）
+├── worknexus-common/           # 通用基础
+├── worknexus-domain/           # 领域模型与规则
+├── worknexus-infra/            # 仓储、Flyway 迁移、初始化
+├── worknexus-pipeline/         # 流水线、Agent、复核、任务、下发、会话、审计、指标
+├── worknexus-eval/             # 评测跑批
+└── worknexus-api/              # REST / WebSocket / MCP 入口
+```
+
+## 文档
+
+- [`DEVELOPMENT-WorkNexus.md`](DEVELOPMENT-WorkNexus.md)：开发文档，包含口径说明、技术栈与工程环境、模块划分、完整 DDL、领域层与核心流程实现、Agent 与评测、接口契约、权限与安全、任务协同与会话、非功能、部署、开发顺序、测试策略、决策索引与术语表。
+- [`DESIGN.md`](DESIGN.md)：设计文档，包含项目定位、可行性评估与裁剪、角色权限模型、领域模型与核心表、核心流程、AI 能力矩阵、接口设计、非功能设计、里程碑、扩展点、风险与应对，以及文档下发与分享补充设计。
+- [`API.md`](API.md)：按控制器分组的接口说明与错误码表。

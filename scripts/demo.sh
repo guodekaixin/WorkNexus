@@ -1,0 +1,273 @@
+#!/usr/bin/env bash
+# WorkNexus 四条主线演示脚本（W6-2C）
+# 用法：
+#   bash scripts/demo.sh
+# 可选环境变量：
+#   BASE_URL            应用地址，默认 http://localhost:8080
+#   DB_CONTAINER        MySQL 容器名，默认 worknexus-mysql
+#   DB_PASSWORD         MySQL root 口令；未设置时从仓库根 .env 的 DB_PASSWORD= 读取
+#   DEMO_SKIP_FIXTURE   设为 1 时跳过演示数据 fixture 导入
+set -euo pipefail
+
+BASE_URL="${BASE_URL:-http://localhost:8080}"
+DB_CONTAINER="${DB_CONTAINER:-worknexus-mysql}"
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+# DB_PASSWORD 未显式设置时从仓库根 .env 读取
+if [ -z "${DB_PASSWORD:-}" ]; then
+  if [ -f "$REPO_ROOT/.env" ]; then
+    DB_PASSWORD="$(grep '^DB_PASSWORD=' "$REPO_ROOT/.env" | head -n 1 | cut -d= -f2- | tr -d '\r' || true)"
+  fi
+fi
+if [ -z "${DB_PASSWORD:-}" ]; then
+  echo "错误：DB_PASSWORD 未设置，且无法从 $REPO_ROOT/.env 读取 DB_PASSWORD=" >&2
+  exit 1
+fi
+
+# 选择可用的 python 解释器解析 JSON
+if command -v python >/dev/null 2>&1; then
+  PYTHON_BIN="$(command -v python)"
+elif command -v python3 >/dev/null 2>&1; then
+  PYTHON_BIN="$(command -v python3)"
+else
+  echo "错误：未找到 python 或 python3" >&2
+  exit 1
+fi
+
+TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/wn-demo.XXXXXX")"
+# 原生 Windows 程序（curl.exe 等）不识别 MSYS 路径，转成盘符形式
+path_for_native() {
+  if command -v cygpath >/dev/null 2>&1; then
+    cygpath -m "$1" 2>/dev/null || printf '%s' "$1"
+  else
+    printf '%s' "$1"
+  fi
+}
+trap 'rm -rf "$TMP_DIR"' EXIT
+LAST_BODY=""
+
+# 从标准输入 JSON 中按 Python 表达式抽取字段；d 为解析后的 JSON 对象
+json_get() {
+  local expr="$1"
+  "$PYTHON_BIN" -c '
+import json, sys
+d = json.load(sys.stdin)
+v = eval(sys.argv[1], {"__builtins__": __builtins__}, {"d": d})
+if isinstance(v, (dict, list, bool)):
+    print(json.dumps(v, ensure_ascii=False))
+elif v is None:
+    print("")
+else:
+    print(v)
+' "$expr"
+}
+
+# 从 publish 响应中尽量解析 assignmentId（兼容直接字段、列表、嵌套结构）
+json_get_assignment() {
+  "$PYTHON_BIN" -c '
+import json, sys
+d = json.load(sys.stdin)
+cand = None
+if isinstance(d, dict):
+    if d.get("assignmentId") is not None:
+        cand = d["assignmentId"]
+    elif d.get("assignmentIds"):
+        cand = d["assignmentIds"][0]
+    elif d.get("ids"):
+        cand = d["ids"][0]
+    elif d.get("assignments"):
+        first = d["assignments"][0]
+        cand = first.get("assignmentId", first.get("id")) if isinstance(first, dict) else first
+elif isinstance(d, list) and d:
+    first = d[0]
+    cand = first.get("assignmentId", first.get("id")) if isinstance(first, dict) else first
+print("" if cand is None else cand)
+'
+}
+
+# HTTP 调用：打印请求与响应状态，校验期望状态码，结果正文放入 LAST_BODY
+api() {
+  local method="$1"
+  local path="$2"
+  local data="${3:-}"
+  local expect="${4:-200}"
+  local out="$TMP_DIR/response.body"
+  local code
+
+  if [ "$method" = "GET" ]; then
+    echo "→ GET $path"
+    code="$(curl -sS -o "$(path_for_native "$out")" -w '%{http_code}' "$BASE_URL$path")" || {
+      echo "请求失败: GET $path" >&2
+      exit 1
+    }
+  else
+    echo "→ $method $path"
+    echo "  请求体: $data"
+    code="$(curl -sS -o "$(path_for_native "$out")" -w '%{http_code}' -X "$method" \
+      -H 'Content-Type: application/json' -d "$data" "$BASE_URL$path")" || {
+      echo "请求失败: $method $path" >&2
+      exit 1
+    }
+  fi
+  echo "← HTTP $code"
+  LAST_BODY="$(cat "$out")"
+  if [ "$code" != "$expect" ]; then
+    echo "✗ $method $path 期望 HTTP $expect，实际 HTTP $code" >&2
+    echo "响应体: $LAST_BODY" >&2
+    exit 1
+  fi
+}
+
+# 通过 mysql 客户端查询（用于 publish 响应未返回 assignmentId 时的兜底）
+db_query() {
+  local sql="$1"
+  local value=""
+  value="$(docker exec "$DB_CONTAINER" mysql -uroot -p"$DB_PASSWORD" -N -B worknexus \
+    -e "$sql" 2>/dev/null | tr -d '\r' | head -n 1 || true)"
+  printf '%s' "$value"
+}
+
+# 1. 准备演示数据
+if [ "${DEMO_SKIP_FIXTURE:-0}" = "1" ]; then
+  echo "跳过 fixture（DEMO_SKIP_FIXTURE=1）"
+else
+  echo "加载演示数据 fixture: scripts/demo-fixture.sql"
+  docker exec -i "$DB_CONTAINER" mysql -uroot -p"$DB_PASSWORD" worknexus \
+    < "$SCRIPT_DIR/demo-fixture.sql" 2>/dev/null
+  echo "fixture 已加载"
+fi
+
+TS="$(date +%Y%m%d%H%M%S)"
+
+echo
+echo "===== 主线 1：导入 -> 流水线 -> 归档 ====="
+PAYLOAD1='{"workspaceId":1,"operatorId":101,"fileName":"demo-'"$TS"'.txt","mime":"text/plain","sizeBytes":12,"sourceType":"UPLOAD_DOC","importMode":"FULL_PIPELINE","payloadJson":"{\"title\":\"Demo Report\",\"amount\":100}"}'
+api POST /api/imports "$PAYLOAD1" 200
+DOCUMENT_ID="$(printf '%s' "$LAST_BODY" | json_get "d['documentId']")"
+DATA_RECORD_ID="$(printf '%s' "$LAST_BODY" | json_get "d['dataRecordId']")"
+echo "   documentId=$DOCUMENT_ID, dataRecordId=$DATA_RECORD_ID"
+
+api POST /api/pipeline/full "{\"dataRecordId\":$DATA_RECORD_ID}" 200
+TASK_ID="$(printf '%s' "$LAST_BODY" | json_get "d['taskId']")"
+echo "   taskId=$TASK_ID"
+
+echo "→ GET /api/pipeline/tasks/$TASK_ID/progress (SSE，最多等待 3 秒)"
+SSE_OUTPUT="$(curl -sS --max-time 3 -N "$BASE_URL/api/pipeline/tasks/$TASK_ID/progress" 2>/dev/null | head -n 5 || true)"
+if [ -n "$SSE_OUTPUT" ]; then
+  printf '%s\n' "$SSE_OUTPUT"
+else
+  echo "   (3 秒内无事件：流水线已同步执行完成，符合预期)"
+fi
+
+api GET "/api/audit-logs?targetType=DOCUMENT&targetId=$DOCUMENT_ID&limit=5" "" 200
+echo "   审计日志: $LAST_BODY"
+
+echo
+echo "===== 主线 2：低置信 -> 人工确认 ====="
+PAYLOAD2='{"workspaceId":1,"operatorId":101,"fileName":"demo2-'"$TS"'.txt","mime":"text/plain","sizeBytes":8,"sourceType":"UPLOAD_DOC","importMode":"FULL_PIPELINE","payloadJson":"{\"doc_type\":\"unknown\",\"amount\":7}"}'
+api POST /api/imports "$PAYLOAD2" 200
+RECORD2="$(printf '%s' "$LAST_BODY" | json_get "d['dataRecordId']")"
+echo "   record2=$RECORD2 (documentId=$(printf '%s' "$LAST_BODY" | json_get "d['documentId']"))"
+
+api POST /api/pipeline/classify-smart "{\"dataRecordId\":$RECORD2}" 200
+NEED_HUMAN="$(printf '%s' "$LAST_BODY" | json_get "d['needHuman']")"
+echo "   needHuman=$NEED_HUMAN, basisType=$(printf '%s' "$LAST_BODY" | json_get "d['basisType']"), confidence=$(printf '%s' "$LAST_BODY" | json_get "d['confidence']")"
+
+api GET "/api/reviews?status=PENDING" "" 200
+REVIEW_COUNT="$(printf '%s' "$LAST_BODY" | json_get "len(d)")"
+if [ "$REVIEW_COUNT" = "0" ]; then
+  echo "   待复核列表为空，跳过人工确认提交"
+else
+  REVIEW_ID="$(printf '%s' "$LAST_BODY" | json_get "d[-1]['id']")"
+  echo "   待复核数量=$REVIEW_COUNT，取最新 reviewId=$REVIEW_ID"
+  # 说明：category.rule_expr 为 MySQL JSON 列，必须写入合法 JSON；
+  # 因此 ruleExpr 字段值取 JSON 字符串字面量 "amount>=5"（即 Java 收到的字符串为 "amount>=5"，含引号）。
+  SUBMIT_PAYLOAD='{"humanPayload":"{\"title\":\"Reviewed\",\"amount\":7}","correctedCategoryId":1,"ruleExpr":"\"amount>=5\""}'
+  api POST "/api/reviews/$REVIEW_ID/submit" "$SUBMIT_PAYLOAD" 200
+  echo "   status=$(printf '%s' "$LAST_BODY" | json_get "d['status']"), evalDatasetId=$(printf '%s' "$LAST_BODY" | json_get "d['evalDatasetId']")"
+fi
+
+echo
+echo "===== 主线 3：任务书 -> 分发 -> 回执 ====="
+TEMPLATE_PAYLOAD='{"name":"Demo Template '"$TS"'","itemsJson":"[{\"title\":\"Item A\"}]","deptId":3,"createdBy":101}'
+api POST /api/tasks/task-templates "$TEMPLATE_PAYLOAD" 200
+TEMPLATE_ID="$(printf '%s' "$LAST_BODY" | json_get "d['id']")"
+echo "   templateId=$TEMPLATE_ID"
+
+BOOK_PAYLOAD="{\"templateId\":$TEMPLATE_ID,\"title\":\"Demo Book $TS\",\"periodStart\":\"2026-12-01\",\"periodEnd\":\"2026-12-31\",\"deptId\":3,\"creatorId\":101}"
+api POST /api/tasks/task-books "$BOOK_PAYLOAD" 200
+BOOK_ID="$(printf '%s' "$LAST_BODY" | json_get "d['bookId']")"
+echo "   bookId=$BOOK_ID"
+
+api POST "/api/tasks/task-books/$BOOK_ID/publish" '{"mode":"BY_PERSON","targetIds":[103]}' 200
+echo "   publish 响应: $LAST_BODY"
+ASSIGNMENT_ID="$(printf '%s' "$LAST_BODY" | json_get_assignment)"
+if [ -z "$ASSIGNMENT_ID" ]; then
+  echo "   publish 响应未包含 assignmentId，从 task_assignment 表查询 assignee=103 的首条分配"
+  ASSIGNMENT_ID="$(db_query "SELECT id FROM task_assignment WHERE task_book_id = $BOOK_ID AND assignee_id = 103 ORDER BY id LIMIT 1")"
+fi
+if [ -z "$ASSIGNMENT_ID" ]; then
+  echo "✗ 无法解析 assignmentId" >&2
+  exit 1
+fi
+echo "   assignmentId=$ASSIGNMENT_ID"
+
+# attachmentsJson 为 TaskService 校验必填的 JSON 数组字符串
+api POST "/api/tasks/assignments/$ASSIGNMENT_ID/receipt" \
+  '{"submitterId":103,"content":"done","attachmentsJson":"[]"}' 200
+echo "   receiptId=$(printf '%s' "$LAST_BODY" | json_get "d['receiptId']")"
+
+api PUT "/api/tasks/assignments/$ASSIGNMENT_ID/progress" '{"status":"DONE","progress":100}' 200
+echo "   进度更新: $LAST_BODY"
+
+api GET "/api/tasks/task-books/$BOOK_ID/summary" "" 200
+echo "   汇总: $LAST_BODY"
+
+api GET "/api/tasks/task-books/$BOOK_ID/weekly-report" "" 200
+echo "   周报:"
+printf '%s\n' "$LAST_BODY"
+
+echo
+echo "===== 主线 4：下发 -> 确认 -> 只读查看 -> 撤销 ====="
+api POST "/api/documents/$DOCUMENT_ID/distribute" \
+  '{"sourceOwnerId":101,"targetUserIds":[103],"withCopy":true}' 200
+DISTRIBUTION_ID="$(printf '%s' "$LAST_BODY" | json_get "d['ids'][0]")"
+echo "   distributionId=$DISTRIBUTION_ID"
+
+api POST "/api/distributions/$DISTRIBUTION_ID/accept" '{"userId":103}' 200
+echo "   接收: $LAST_BODY"
+
+api GET "/api/documents/$DOCUMENT_ID/view?userId=103" "" 200
+echo "   只读查看(103) HTTP 200: $LAST_BODY"
+
+api POST "/api/distributions/$DISTRIBUTION_ID/revoke" '{"userId":101}' 200
+echo "   撤销: $LAST_BODY"
+
+api GET "/api/documents/$DOCUMENT_ID/view?userId=103" "" 403
+echo "   撤销后查看(103) HTTP 403（符合预期）: $LAST_BODY"
+
+api POST "/api/documents/$DOCUMENT_ID/distribute" \
+  '{"sourceOwnerId":103,"targetUserIds":[101],"withCopy":false}' 403
+if printf '%s' "$LAST_BODY" | grep -q '40303'; then
+  echo "   反向下发返回 40303（符合预期）: $LAST_BODY"
+else
+  echo "✗ 反向下发响应缺少 40303: $LAST_BODY" >&2
+  exit 1
+fi
+
+api GET "/api/audit-logs?targetType=DOCUMENT&targetId=$DOCUMENT_ID&limit=10" "" 200
+echo "   审计日志: $LAST_BODY"
+
+echo
+echo "===== 收尾：MCP 与提效看板 ====="
+api POST /mcp '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' 200
+TOOL_NAMES="$(printf '%s' "$LAST_BODY" | json_get "', '.join(t['name'] for t in d['result']['tools'])")"
+echo "   MCP 工具: $TOOL_NAMES"
+
+api GET /api/metrics/efficiency "" 200
+echo "   提效看板: $LAST_BODY"
+
+echo
+echo "DEMO OK"

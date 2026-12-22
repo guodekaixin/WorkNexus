@@ -1,0 +1,120 @@
+# WorkNexus API 文档
+
+- 默认应用地址：`http://localhost:8080`（`docker compose` 映射到宿主机 `8081`）。
+- 除 SSE 与 WebSocket 外，请求/响应均为 JSON（`Content-Type: application/json`）。
+- 所有 HTTP 请求支持 `X-Trace-Id` 请求头：缺失时自动生成，并回写到响应头；流水线、审计等链路会透传该 traceId。
+- 统一错误响应体（全局异常处理）：`{"code": "...", "message": "..."}`；审计跨范围登记接口例外，返回 `{"error": "..."}`。
+
+## 1. 导入 ImportController
+
+| 方法 | 路径 | 请求体 / 查询参数 | 说明 |
+| --- | --- | --- | --- |
+| POST | `/api/imports` | Body：`workspaceId`(Long)、`operatorId`(Long)、`fileName`(String)、`mime`(String)、`sizeBytes`(Long)、`sourceType`(`UPLOAD_DOC`/`IMPORT_STRUCT`/`DISTRIBUTED_COPY`)、`importMode`(`FULL_PIPELINE`/`CLASSIFY_ONLY`)、`payloadJson`(String，结构化载荷 JSON 字符串)、`traceId`(String，可空) | 同一事务写入 `file_asset` -> `document`（仅 `UPLOAD_DOC`）-> `data_record` -> `import_operation`；返回 `{"documentId": Long, "dataRecordId": Long}`（非 `UPLOAD_DOC` 时 `documentId` 为 `null`） |
+
+## 2. 流水线 Pipeline / ClassifyOnly / SmartClassify
+
+| 方法 | 路径 | 请求体 / 查询参数 | 说明 |
+| --- | --- | --- | --- |
+| POST | `/api/pipeline/full` | Body：`dataRecordId`(Long)、`traceId`(String，可空) | 同步执行完整流水线：PARSE -> RECONSTRUCT -> VALIDATE（失败重试，仍失败进入 MANUAL_REVIEW 并写复核队列）-> CLASSIFY -> ARCHIVE -> DONE；返回 `{"taskId": Long}` |
+| POST | `/api/pipeline/classify-only` | Body：`dataRecordId`(Long)、`traceId`(String，可空) | 只执行 PARSE -> CLASSIFY -> ARCHIVE；返回 `{"taskId": Long}` |
+| POST | `/api/pipeline/classify-smart` | Body：`dataRecordId`(Long)、`traceId`(String，可空) | 三级分类：规则命中 -> 模型兜底 -> 人工确认（写 `review_queue`，`reason=CLASSIFY_UNCERTAIN`）；返回 `{"categoryId": Long\|null, "basisType": "RULE"\|"MODEL"\|null, "confidence": double, "needHuman": boolean}` |
+| GET | `/api/pipeline/tasks/{taskId}/progress` | Path：`taskId` | SSE 进度订阅（`text/event-stream`），事件名 `progress`，`data` 为 `{"step": "...", "pct": 0-100}`；流水线同步执行，若订阅时任务已完成可能只保持连接直至客户端超时 |
+
+## 3. 人工复核 ReviewController
+
+| 方法 | 路径 | 请求体 / 查询参数 | 说明 |
+| --- | --- | --- | --- |
+| GET | `/api/reviews` | Query：`status`（可空，默认 `PENDING`） | 按 `id` 升序返回复核队列：`[{id, documentId, dataRecordId, reason, status}]` |
+| POST | `/api/reviews/{id}/submit` | Body：`humanPayload`(String，JSON 对象字符串)、`correctedCategoryId`(Long，可空)、`ruleExpr`(String，可空；写入 `category.rule_expr`，该列为 JSON 类型需传合法 JSON) | 人工改判：更新复核状态为 `HANDLED`、回写 `data_record.category_id`/置信度 1.0、回流 `eval_dataset`（source=`人工复核回流`）、更新经验库，可选更新类目规则；返回 `{"status": "HANDLED", "evalDatasetId": Long}` |
+| POST | `/api/reviews/{id}/approve-agent` | 无 | 采纳 Agent 结果：状态置 `APPROVED`，不写评测集；返回 `{"status": "APPROVED", "evalDatasetId": null}` |
+
+## 4. 评测 EvalController
+
+| 方法 | 路径 | 请求体 / 查询参数 | 说明 |
+| --- | --- | --- | --- |
+| POST | `/api/eval/runs` | Body：`promptVersion`(String)、`model`(String)、`holdoutOnly`(boolean) | 从 `eval_dataset` 取样本跑批并写入 `eval_run`；返回 `EvalRun`：`{id, promptVersion, model, datasetSize, fidelity, classifyAccuracy, reviewRate, agentClosureRate, costPerDoc, p95Ms, baselineRunId}`。样本数为 0 返回 400；保真度低于最新基线超过容差 0.02 返回 409 并回滚 |
+
+## 5. 任务书 TaskController
+
+| 方法 | 路径 | 请求体 / 查询参数 | 说明 |
+| --- | --- | --- | --- |
+| POST | `/api/tasks/task-templates` | Body：`name`(String)、`itemsJson`(String，JSON 数组字符串)、`deptId`(Long，可空)、`createdBy`(Long，可空) | 创建任务书模板；返回 `{"id": Long}` |
+| POST | `/api/tasks/task-books` | Body：`templateId`(Long)、`title`(String)、`periodStart`(String，`yyyy-MM-dd`)、`periodEnd`(String，`yyyy-MM-dd`)、`deptId`(Long，可空)、`creatorId`(Long，可空) | 按模板创建任务书（DRAFT）及任务项；返回 `{"bookId": Long}` |
+| POST | `/api/tasks/task-books/{id}/publish` | Path：`id`(bookId)；Body：`mode`(`BY_PERSON`/`BY_POSITION`/`BY_DEPT`)、`targetIds`(Long 数组：按人时为用户 ID，按岗位时为 positionId，按部门时为 deptId) | 发布任务书（仅 DRAFT 可发布）：生成 `task_assignment` 与 `TASK_PUBLISHED` 通知，状态置 `PUBLISHED`；返回 `{"bookId": Long, "status": "PUBLISHED", "targetUserCount": int, "assignmentCount": int, "notificationCount": int}`（注意：响应不含 assignmentId） |
+| POST | `/api/tasks/assignments/{id}/receipt` | Path：`id`(assignmentId)；Body：`submitterId`(Long，可空)、`content`(String)、`attachmentsJson`(String，必填 JSON 数组字符串，如 `"[]"`) | 提交任务回执：写 `task_receipt` 并更新 `task_assignment.receipt_text/receipt_at`；返回 `{"receiptId": Long}` |
+| PUT | `/api/tasks/assignments/{id}/progress` | Path：`id`(assignmentId)；Body：`status`(`TODO`/`DOING`/`DONE`/`BLOCKED`)、`progress`(Integer，0-100) | 更新任务状态与进度；返回 `{"assignmentId": Long, "status": String, "progress": int}` |
+| GET | `/api/tasks/task-books/{id}/summary` | Path：`id`(bookId) | 任务书汇总：`{total, doneCount, completionRate, overdueCount, receiptSummary: {assigneeId: [receiptText...]}}` |
+| GET | `/api/tasks/task-books/{id}/weekly-report` | Path：`id`(bookId) | 导出 Markdown 周报（`Content-Type: text/markdown;charset=UTF-8`），包含周期、汇总指标与责任人/任务/状态/进度/回执表格 |
+
+## 6. 会话与通知 ChatController / WebSocket
+
+| 方法 | 路径 | 请求体 / 查询参数 | 说明 |
+| --- | --- | --- | --- |
+| GET | `/api/chat/conversations` | 无 | 当前演示用户（固定 `userId=1`）的会话列表：`[{id, type, refId, title, lastMsgAt, unreadCount}]` |
+| POST | `/api/chat/conversations` | Body：`type`(String，`TASK`/`DOC`/`REVIEW`/`DIRECT`)、`refId`(Long，可空)、`title`(String) | 创建或加入会话；返回 `{"conversationId": Long}` |
+| GET | `/api/chat/conversations/{id}/messages` | Path：`id`；Query：`after`（Long，默认 0） | 增量拉取消息（`id > after`）：`[{id, conversationId, senderId, content, msgType, fileAssetId, createdAt}]` |
+| POST | `/api/chat/conversations/{id}/messages` | Path：`id`；Body：`senderId`(Long，可空，默认 1)、`content`(String)、`msgType`(String，可空，`TEXT`/`FILE`/`SYSTEM`)、`fileAssetId`(Long，可空) | 发送消息并向订阅者推送；返回 `{"messageId": Long}` |
+| PUT | `/api/chat/conversations/{id}/read` | Path：`id`；Body：`msgId`(Long) | 推进已读游标；返回 `{"status": "OK"}` |
+
+**WebSocket `/ws/notify`**
+
+- 连接：`ws://localhost:8080/ws/notify`（v1 演示口径不强制认证，允许全部 origin）。
+- 客户端发送 JSON 订阅/取消订阅命令：
+  - `{"action":"subscribe","topic":"/topic/conversation/{conversationId}"}`
+  - `{"action":"unsubscribe","topic":"/topic/conversation/{conversationId}"}`
+- 订阅后，会话新消息会以文本帧推送给该连接。
+
+## 7. 文档分享与下发 ShareController / DistributionController
+
+| 方法 | 路径 | 请求体 / 查询参数 | 说明 |
+| --- | --- | --- | --- |
+| POST | `/api/documents/{id}/share` | Path：`id`(documentId)；Body：`targetUserId`(Long)、`grantedBy`(Long)、`expiresAt`(String，可空，格式 `yyyy-MM-dd HH:mm:ss`) | 给指定个人授予文档 `READ_ONLY` ACL（写 `document_acl` 与 `SHARE_GRANT` 审计）；返回 `{"aclId": Long}` |
+| POST | `/api/documents/{id}/distribute` | Path：`id`(documentId)；Body：`sourceOwnerId`(Long)、`targetUserIds`(Long 数组)、`withCopy`(boolean) | 文档下发：逐目标做组织树 + 角色树方向校验（禁止下级向上级，40303），写 `document_distribution`（PENDING）与通知；返回 `{"ids": [distributionId...]}` |
+| POST | `/api/distributions/{id}/accept` | Path：`id`(distributionId)；Body：`userId`(Long，必须为目标接收人) | 接收下发：PENDING -> ACCEPTED，写/激活只读 ACL，`withCopy=true` 时复制文档与最新数据记录并记录 `copyDocumentId`，通知下发人；返回 `{"ok": true}` |
+| POST | `/api/distributions/{id}/reject` | Path：`id`；Body：`userId`(Long，必须为目标接收人) | 拒绝下发：PENDING -> REJECTED，通知下发人；返回 `{"ok": true}` |
+| POST | `/api/distributions/{id}/revoke` | Path：`id`；Body：`userId`(Long，必须为下发人 `sourceOwnerId`) | 撤销已接收的下发：ACCEPTED -> REVOKED，撤销 ACL，副本文档状态置 `REVOKED`，通知接收人；返回 `{"ok": true}` |
+| GET | `/api/distributions/mine` | Query：`userId`(Long，必填)、`box`(String，可空；`sent` 查我发出的，其余查我收到的) | 我的下发列表：`[{id, documentId, sourceOwnerId, targetUserId, direction, withCopy, copyDocumentId, aclId, status, createdAt}]` |
+| GET | `/api/documents/{id}/view` | Path：`id`(documentId)；Query：`userId`(Long，必填) | 只读查看：校验 `document_acl` 中存在未过期 ACTIVE 授权，否则 403/40302；返回文档信息与最新数据记录：`{id, title, docType, status, categoryId, workspaceId, dataRecordId, payload, confidence}` |
+
+## 8. 审计 AuditController
+
+| 方法 | 路径 | 请求体 / 查询参数 | 说明 |
+| --- | --- | --- | --- |
+| GET | `/api/audit-logs` | Query：`traceId`(String，可空)、`operatorId`(Long，可空)、`targetType`(String，可空)、`targetId`(Long，可空)、`limit`(Integer，可空，默认 50，范围 1-200) | 按 id 倒序查询审计日志：`[{id, operatorId, action, targetType, targetId, dataScope, purpose, traceId}]` |
+| POST | `/api/audit-logs/cross-scope-read` | Body：`operatorId`(Long)、`targetType`(String)、`targetId`(Long)、`dataScope`(String)、`purpose`(String) | 登记跨范围读取审计（action=`CROSS_SCOPE_READ`）；返回 `{"id": Long}`；参数非法时返回 400 `{"error": "..."}` |
+
+## 9. 提效看板 MetricsController
+
+| 方法 | 路径 | 请求体 / 查询参数 | 说明 |
+| --- | --- | --- | --- |
+| GET | `/api/metrics/efficiency` | 无 | 返回 `{totalTasks, successRate, reviewCount, reviewRate, agentRunCount, agentSuccessCount, agentClosureRate, totalTokens, totalCost, p95DurationMs}` |
+
+## 10. MCP Server `/mcp`
+
+JSON-RPC 2.0 子集，统一入口：`POST /mcp`，请求体包含 `jsonrpc`、`id`、`method`、`params`（可选）。
+
+| method | params | 说明 |
+| --- | --- | --- |
+| `initialize` | 可空 | 返回 `result: {protocolVersion: "2024-11-05", capabilities: {tools: {}}, serverInfo: {name: "worknexus", version: "0.1.0"}}` |
+| `notifications/initialized` | 可空 | 通知，返回空对象 `{}` |
+| `tools/list` | 可空 | 返回 `result.tools`：三个工具的 `name`、`description`、`inputSchema` |
+| `tools/call` | `name`：工具名；`arguments`：工具参数对象 | 返回 `result: {content: [{type: "text", text: "..."}], isError: boolean}`；工具执行异常时 `isError=true` 且 `text` 为错误信息 |
+
+可用工具：
+
+| 工具名 | arguments | 说明 |
+| --- | --- | --- |
+| `submit_import` | 必填：`workspaceId`、`operatorId`、`fileName`；可选：`mime`、`sizeBytes`、`sourceType`（默认 `UPLOAD_DOC`）、`importMode`（默认 `FULL_PIPELINE`）、`payloadJson`（默认 `{}`）、`traceId` | 调用导入逻辑；`text` 为 JSON 字符串：`{"documentId": ..., "dataRecordId": ..., "traceId": "..."}` |
+| `query_documents` | 可选：`keyword`（标题关键字）、`limit`（默认 10，最大 50） | 按 id 倒序查询文档；`text` 为 JSON 数组字符串：`[{id, title, doc_type, status, workspace_id, created_at}]` |
+| `create_task_draft` | 必填：`name`、`itemsJson`；可选：`deptId`、`createdBy` | 创建任务书模板草稿；`text` 为 JSON 字符串：`{"templateId": ...}` |
+
+未知 method 返回 JSON-RPC 错误：`{"jsonrpc":"2.0","id":...,"error":{"code":-32601,"message":"Method not found: ..."}}`。未知工具名会抛参数异常（HTTP 400，`40001`）。
+
+## 11. 错误码表
+
+| HTTP 状态 | 错误码 / 响应字段 | 含义 | 典型场景 |
+| --- | --- | --- | --- |
+| 403 | `code="40302"`，`message="无只读访问授权"` | 无只读授权 | `GET /api/documents/{id}/view` 时用户没有未过期的 ACTIVE ACL（未接收下发、已撤销、已过期等） |
+| 403 | `code="40303"`，`message="禁止下级向上级下发文档"` | 下发方向校验拒绝 | `POST /api/documents/{id}/distribute` 源用户为目标用户的下级（组织树或角色树判定），同时写入 `DISTRIBUTE_DIRECTION_DENIED` 审计 |
+| 409 | `{"message": "回归阻断：..."}` | 评测回归阻断 | `POST /api/eval/runs` 本次保真度低于最新基线超过容差 0.02，事务回滚 |
+| 400 | `code="40001"`，`message=...` | 参数错误 | JSON 非法、必填字段缺失、枚举/范围非法（如 `itemsJson`/`attachmentsJson` 非 JSON 数组、`progress` 超出 0-100、无效 `mode`/`status`、`expiresAt` 格式错误等）；`POST /api/audit-logs/cross-scope-read` 的参数错误返回 `{"error": "..."}` |
