@@ -9,13 +9,11 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.stereotype.Component;
 
 /**
  * 离线确定性模型网关桩：不联网、不依赖任何密钥，按固定工具顺序轮换生成 plan/thought；
  * 分类兜底按 docType 关键词在 category.name 中做包含匹配，命中置信度固定 0.75。
  */
-@Component
 public class StubModelGateway implements ModelGateway {
 
     public static final int DEFAULT_MAX_STEPS = 8;

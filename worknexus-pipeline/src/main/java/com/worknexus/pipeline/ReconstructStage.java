@@ -5,7 +5,7 @@ import com.worknexus.domain.pipeline.ParsedDoc;
 import com.worknexus.pipeline.agent.AgentRunResult;
 import com.worknexus.pipeline.agent.AgentRuntime;
 import com.worknexus.pipeline.agent.AgentTraceRepository;
-import com.worknexus.pipeline.agent.StubModelGateway;
+import com.worknexus.pipeline.agent.ModelGatewayConfig;
 import com.worknexus.pipeline.agent.ToolRegistry;
 import java.util.List;
 import org.springframework.context.annotation.Import;
@@ -17,7 +17,7 @@ import org.springframework.stereotype.Component;
  */
 @Component
 @Import({
-        StubModelGateway.class,
+        ModelGatewayConfig.class,
         ToolRegistry.class,
         AgentTraceRepository.class,
         AgentRuntime.class

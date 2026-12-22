@@ -4,7 +4,7 @@ import com.worknexus.pipeline.ClassifyStage;
 import com.worknexus.pipeline.ParseStage;
 import com.worknexus.pipeline.ProgressHub;
 import com.worknexus.pipeline.SmartClassifyService;
-import com.worknexus.pipeline.agent.StubModelGateway;
+import com.worknexus.pipeline.agent.ModelGatewayConfig;
 import org.springframework.context.annotation.Import;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -20,7 +20,7 @@ import org.springframework.web.bind.annotation.RestController;
         SmartClassifyService.class,
         ParseStage.class,
         ClassifyStage.class,
-        StubModelGateway.class,
+        ModelGatewayConfig.class,
         ProgressHub.class
 })
 public class SmartClassifyController {

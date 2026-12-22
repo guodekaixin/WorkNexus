@@ -10,3 +10,11 @@ spring:
     password: ${DB_PASSWORD}
   flyway:
     enabled: true
+
+worknexus:
+  model:
+    provider: ${LLM_PROVIDER:stub}
+    base-url: ${LLM_BASE_URL:}
+    api-key: ${LLM_API_KEY:}
+    model-large: ${LLM_MODEL_LARGE:}
+    model-small: ${LLM_MODEL_SMALL:}
