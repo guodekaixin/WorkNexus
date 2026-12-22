@@ -1163,6 +1163,13 @@ git ls-files | grep -E '(^|/)(\.env|.*\.log|target/|dist/)' || echo "clean"
 | W5-1 | 任务书模板/分发/回执/周报导出 | 三种分发方式测试，周报 Markdown 导出 |
 | W5-2 | 对象绑定会话 + WS + 通知 + 已读游标 | WS 推送 + 断线增量拉取测试 |
 
+> **W5 状态：已完成（2026-12-22）**。两单逐单验收、逐单提交推送。
+> - W5-1 commit `fd90427`：TaskService（模板 CRUD/从 items_json 展开 task_item/三种分发 BY_PERSON/BY_POSITION/BY_DEPT 展开 task_assignment + notification/回执/进度/完成率与逾期汇总/Markdown 周报，重复发布先清理旧 assignment 再生成）+ TaskController（POST /api/tasks/task-templates、/task-books、/task-books/{id}/publish、/assignments/{id}/receipt、PUT /assignments/{id}/progress、GET /task-books/{id}/summary、/weekly-report）。验收：TaskIntegrationTest 7 例（三种分发条数/完成率逾期/周报 Markdown/重复发布/非法参数）。
+> - W5-2 commit `3b0d95b`：ConversationService（createOrJoin 按 type+ref_id 复用会话、成员由 OWNER/MEMBER 推导、appendMessage 写 SYSTEM/TEXT/FILE 并推送、listMine 未读数=count(id > last_read_msg_id)、messagesAfter 增量拉取并推进游标、markRead）+ ConversationPushHub（按 /topic/conversation/{id} 维护强类型回调，无反射）+ NotifyWebSocketHandler/WebSocketConfig（/ws/notify，客户端 subscribe/unsubscribe 主题）+ ChatController（GET/POST /api/chat/conversations、messages、read）。worknexus-api/pom.xml 加 spring-boot-starter-websocket 4.2.0（已确认本地可解析）。验收：ChatIntegrationTest 4 例（会话复用/未读游标与增量/SYSTEM 消息/端点注册与 publish 回调）。
+> - 全量回归：`bash mvn-local.sh test` 全模块通过（117 domain + 35 api = 152 用例），BUILD SUCCESS。
+> - 端到端补验：起应用 provider=stub，用 stdlib WebSocket 客户端真实握手 /ws/notify（101）-> 订阅 /topic/conversation/11 -> REST POST 一条 TEXT 消息 -> 收到服务端推来的帧且 content 一致，证明 WS 推送链路真实可达（非仅 bean 级断言）。
+> - 说明：本阶段通知落 notification 表，任务发布暂不自动写 SYSTEM 会话消息（设计 10.2 的三类状态变更联动留待 W6 演示串联时接）。
+
 ### W6 — 治理 + 部署 + 演示
 
 | 工作单 | 目标 | 验收 |
