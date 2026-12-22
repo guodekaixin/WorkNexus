@@ -1105,6 +1105,13 @@ git ls-files | grep -E '(^|/)(\.env|.*\.log|target/|dist/)' || echo "clean"
 | W1-2 | 状态机 + 两条流水线枚举 + 非法迁移审计 | 状态机单测全过（含非法迁移） |
 | W1-3 | RBAC + 两棵树 + 数据范围拦截器 + 顶级 CEO 初始化 | 权限单测：DEPT_TREE 递归、越权拦截 |
 
+> **W1 状态：已完成（2026-12-22）**。三个工作单均经 PM 亲自重跑验收、逐单 commit + push。
+> - W1-1 `3b9da3f`：`bash mvn-local.sh test` BUILD SUCCESS，SchemaMigrationTest 断言 37 表，MySQL `worknexus` 实测 37 表（不含 flyway_schema_history）。
+> - W1-2 `aa536a5`：`bash mvn-local.sh -pl worknexus-domain -am test` BUILD SUCCESS，TaskStateMachineTest 110 用例全过。
+> - W1-3 `848f3f4`：`bash mvn-local.sh -pl worknexus-domain,worknexus-infra -am test` BUILD SUCCESS，RbacTest 7 用例全过；全量 `bash mvn-local.sh test` 共 118 用例全过，Flyway V2 种子落地（CEO/VP/DEPT_MANAGER/STAFF 四角色 + 7 权限）。
+> - 技术栈实测：Spring Boot 4.2.0 + Java 25 + MyBatis-Plus 3.5.19（boot4 starter），MySQL 8.4:3307。凭据走 gitignored `.env`，未入仓。
+> - 注：工作单表写"5 模块"，实际按开发文档 2.1 节建 6 模块（含 worknexus-eval 占位），已与 Claude Code 对齐。
+
 ### W2 — 导入与主干闭环
 
 | 工作单 | 目标 | 验收 |
