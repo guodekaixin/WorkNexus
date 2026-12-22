@@ -1,7 +1,10 @@
 package com.worknexus.api.chat;
 
+import com.worknexus.infra.files.FileAssetService;
+import com.worknexus.infra.storage.StorageConfig;
 import com.worknexus.pipeline.chat.ConversationPushHub;
 import com.worknexus.pipeline.chat.ConversationService;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.springframework.context.annotation.Import;
@@ -19,15 +22,23 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequestMapping("/api/chat")
-@Import({ConversationService.class, ConversationPushHub.class})
+@Import({
+        ConversationService.class,
+        ConversationPushHub.class,
+        FileAssetService.class,
+        StorageConfig.class
+})
 public class ChatController {
 
     private static final Long DEMO_USER_ID = 1L;
 
     private final ConversationService conversationService;
+    private final FileAssetService fileAssetService;
 
-    public ChatController(ConversationService conversationService) {
+    public ChatController(
+            ConversationService conversationService, FileAssetService fileAssetService) {
         this.conversationService = conversationService;
+        this.fileAssetService = fileAssetService;
     }
 
     @GetMapping("/conversations")
@@ -55,6 +66,13 @@ public class ChatController {
         Long senderId = request.senderId() == null ? DEMO_USER_ID : request.senderId();
         Long messageId = conversationService.appendMessage(
                 id, senderId, request.content(), request.msgType(), request.fileAssetId());
+        if ("FILE".equals(request.msgType())) {
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("messageId", messageId);
+            result.put("fileAssetId", request.fileAssetId());
+            result.put("fileUrl", fileAssetService.presignedUrl(request.fileAssetId(), 300));
+            return result;
+        }
         return Map.of("messageId", messageId);
     }
 

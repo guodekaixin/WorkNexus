@@ -1,6 +1,7 @@
 package com.worknexus.api.files;
 
 import com.worknexus.common.TraceContext;
+import com.worknexus.infra.files.FileAssetService;
 import com.worknexus.infra.storage.StorageConfig;
 import com.worknexus.infra.storage.StorageService;
 import java.io.IOException;
@@ -37,7 +38,7 @@ import org.springframework.web.multipart.MultipartFile;
  */
 @RestController
 @RequestMapping("/api/files")
-@Import({StorageConfig.class})
+@Import({StorageConfig.class, FileAssetService.class})
 public class FileController {
 
     private static final DateTimeFormatter KEY_MONTH_FORMAT = DateTimeFormatter.ofPattern("yyyyMM");
@@ -62,6 +63,7 @@ public class FileController {
 
     private final JdbcTemplate jdbcTemplate;
     private final StorageService storageService;
+    private final FileAssetService fileAssetService;
 
     @Value("${worknexus.storage.bucket}")
     private String bucket;
@@ -69,9 +71,13 @@ public class FileController {
     @Value("${worknexus.storage.max-file-size}")
     private long maxFileSize;
 
-    public FileController(JdbcTemplate jdbcTemplate, StorageService storageService) {
+    public FileController(
+            JdbcTemplate jdbcTemplate,
+            StorageService storageService,
+            FileAssetService fileAssetService) {
         this.jdbcTemplate = jdbcTemplate;
         this.storageService = storageService;
+        this.fileAssetService = fileAssetService;
     }
 
     @PostMapping(value = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -135,13 +141,19 @@ public class FileController {
     @GetMapping("/{id}/url")
     public Map<String, Object> getUrl(
             @PathVariable("id") Long id,
-            @RequestParam(value = "expiresSeconds", defaultValue = "300") Integer expiresSeconds) {
+            @RequestParam(value = "expiresSeconds", defaultValue = "300") Integer expiresSeconds,
+            @RequestParam(value = "userId", required = false) Long userId) {
         Map<String, Object> asset = loadAsset(id);
         int requested = expiresSeconds == null ? 300 : expiresSeconds;
         int expires = Math.max(60, Math.min(3600, requested));
         String objectKey = (String) asset.get("objectKey");
+        fileAssetService.auditFileAccess(userId, id, "FILE_URL_READ");
         String url = storageService.presignedGetUrl(objectKey, expires);
         return Map.of("url", url, "expiresSeconds", expires);
+    }
+
+    public Map<String, Object> getUrl(Long id, Integer expiresSeconds) {
+        return getUrl(id, expiresSeconds, null);
     }
 
     @GetMapping("/{id}")

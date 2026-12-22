@@ -1,5 +1,6 @@
 package com.worknexus.pipeline.task;
 
+import com.worknexus.infra.files.FileAssetService;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.sql.Types;
@@ -29,10 +30,12 @@ public class TaskService {
     private static final String BOOK_STATUS_PUBLISHED = "PUBLISHED";
 
     private final JdbcTemplate jdbcTemplate;
+    private final FileAssetService fileAssetService;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
-    public TaskService(JdbcTemplate jdbcTemplate) {
+    public TaskService(JdbcTemplate jdbcTemplate, FileAssetService fileAssetService) {
         this.jdbcTemplate = jdbcTemplate;
+        this.fileAssetService = fileAssetService;
     }
 
     @Transactional
@@ -204,6 +207,10 @@ public class TaskService {
             throw new IllegalArgumentException("assignmentId must not be null");
         }
         requireJsonArray(attachmentsJson, "attachmentsJson");
+        for (Long fileAssetId : fileAssetService.extractFileAssetIds(attachmentsJson)) {
+            fileAssetService.requireFileAsset(fileAssetId);
+            fileAssetService.auditFileAccess(submitterId, fileAssetId, "FILE_ATTACH");
+        }
         Integer exists = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM task_assignment WHERE id = ?", Integer.class, assignmentId);
         if (exists == null || exists == 0) {

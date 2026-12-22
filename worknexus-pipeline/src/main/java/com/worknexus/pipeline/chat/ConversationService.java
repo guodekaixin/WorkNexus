@@ -1,5 +1,6 @@
 package com.worknexus.pipeline.chat;
 
+import com.worknexus.infra.files.FileAssetService;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.sql.Timestamp;
@@ -28,10 +29,15 @@ public class ConversationService {
 
     private final JdbcTemplate jdbcTemplate;
     private final ConversationPushHub pushHub;
+    private final FileAssetService fileAssetService;
 
-    public ConversationService(JdbcTemplate jdbcTemplate, ConversationPushHub pushHub) {
+    public ConversationService(
+            JdbcTemplate jdbcTemplate,
+            ConversationPushHub pushHub,
+            FileAssetService fileAssetService) {
         this.jdbcTemplate = jdbcTemplate;
         this.pushHub = pushHub;
+        this.fileAssetService = fileAssetService;
     }
 
     @Transactional
@@ -95,6 +101,12 @@ public class ConversationService {
             throw new IllegalArgumentException(
                     "msgType must be one of TEXT/FILE/SYSTEM: " + msgType);
         }
+        String fileUrl = null;
+        if ("FILE".equals(msgType)) {
+            fileAssetService.requireFileAsset(fileAssetId);
+            fileAssetService.auditFileAccess(senderId, fileAssetId, "FILE_ATTACH");
+            fileUrl = fileAssetService.presignedUrl(fileAssetId, 300);
+        }
 
         KeyHolder keyHolder = new GeneratedKeyHolder();
         jdbcTemplate.update(connection -> {
@@ -133,6 +145,9 @@ public class ConversationService {
         payload.put("content", content);
         payload.put("msgType", msgType);
         payload.put("fileAssetId", fileAssetId);
+        if (fileUrl != null) {
+            payload.put("fileUrl", fileUrl);
+        }
         pushHub.publish(conversationId, payload);
 
         return messageId;
@@ -167,14 +182,22 @@ public class ConversationService {
                 "SELECT id, conversation_id, sender_id, content, msg_type, file_asset_id, "
                         + "created_at FROM message WHERE conversation_id = ? AND id > ? "
                         + "ORDER BY id",
-                (rs, rowNum) -> new MessageItem(
-                        rs.getObject("id", Long.class),
-                        rs.getObject("conversation_id", Long.class),
-                        rs.getObject("sender_id", Long.class),
-                        rs.getString("content"),
-                        rs.getString("msg_type"),
-                        rs.getObject("file_asset_id", Long.class),
-                        toLocalDateTime(rs.getTimestamp("created_at"))),
+                (rs, rowNum) -> {
+                    Long fileAssetId = rs.getObject("file_asset_id", Long.class);
+                    String msgType = rs.getString("msg_type");
+                    String fileUrl = "FILE".equals(msgType) && fileAssetId != null
+                            ? fileAssetService.presignedUrl(fileAssetId, 300)
+                            : null;
+                    return new MessageItem(
+                            rs.getObject("id", Long.class),
+                            rs.getObject("conversation_id", Long.class),
+                            rs.getObject("sender_id", Long.class),
+                            rs.getString("content"),
+                            msgType,
+                            fileAssetId,
+                            toLocalDateTime(rs.getTimestamp("created_at")),
+                            fileUrl);
+                },
                 conversationId, after);
         if (!messages.isEmpty()) {
             Long maxId = messages.get(messages.size() - 1).id();
@@ -215,6 +238,7 @@ public class ConversationService {
             String content,
             String msgType,
             Long fileAssetId,
-            LocalDateTime createdAt) {
+            LocalDateTime createdAt,
+            String fileUrl) {
     }
 }

@@ -16,7 +16,7 @@
 | 方法 | 路径 | 请求体 / 查询参数 | 说明 |
 | --- | --- | --- | --- |
 | POST | `/api/files/upload` | `multipart/form-data`：`file`(文件，必填)、`workspaceId`(Long，必填)、`uploaderId`(Long，可空) | 校验扩展名、Content-Type、大小上限（`worknexus.storage.max-file-size`）与 workspace 配额后写入对象存储，新增 `file_asset`（含 `object_key`/`bucket`）并写 `FILE_UPLOAD` 审计；返回 `{fileAssetId, objectKey, bucket, sizeBytes, fileName, mime}` |
-| GET | `/api/files/{id}/url` | Path：`id`(fileAssetId)；Query：`expiresSeconds`(Integer，可空，默认 300，限制 60-3600) | 返回对象存储预签名下载地址：`{url, expiresSeconds}`；`file_asset` 不存在返回 400 |
+| GET | `/api/files/{id}/url` | Path：`id`(fileAssetId)；Query：`expiresSeconds`(Integer，可空，默认 300，限制 60-3600)、`userId`(Long，可空，操作人) | 校验 `file_asset` 存在后写 `FILE_URL_READ` 审计（`operator_id` 取 `userId`，可空；`target_type='FILE'`、`target_id=id`、`trace_id` 取当前链路），再返回对象存储预签名下载地址：`{url, expiresSeconds}`；`file_asset` 不存在返回 400 |
 | GET | `/api/files/{id}` | Path：`id`(fileAssetId) | 返回文件元数据：`{id, workspaceId, uploaderId, fileName, mime, sizeBytes, objectKey, bucket, createdAt}`；`file_asset` 不存在返回 400 |
 
 字段说明：
@@ -56,7 +56,7 @@
 | POST | `/api/tasks/task-templates` | Body：`name`(String)、`itemsJson`(String，JSON 数组字符串)、`deptId`(Long，可空)、`createdBy`(Long，可空) | 创建任务书模板；返回 `{"id": Long}` |
 | POST | `/api/tasks/task-books` | Body：`templateId`(Long)、`title`(String)、`periodStart`(String，`yyyy-MM-dd`)、`periodEnd`(String，`yyyy-MM-dd`)、`deptId`(Long，可空)、`creatorId`(Long，可空) | 按模板创建任务书（DRAFT）及任务项；返回 `{"bookId": Long}` |
 | POST | `/api/tasks/task-books/{id}/publish` | Path：`id`(bookId)；Body：`mode`(`BY_PERSON`/`BY_POSITION`/`BY_DEPT`)、`targetIds`(Long 数组：按人时为用户 ID，按岗位时为 positionId，按部门时为 deptId) | 发布任务书（仅 DRAFT 可发布）：生成 `task_assignment` 与 `TASK_PUBLISHED` 通知，状态置 `PUBLISHED`；返回 `{"bookId": Long, "status": "PUBLISHED", "targetUserCount": int, "assignmentCount": int, "notificationCount": int}`（注意：响应不含 assignmentId） |
-| POST | `/api/tasks/assignments/{id}/receipt` | Path：`id`(assignmentId)；Body：`submitterId`(Long，可空)、`content`(String)、`attachmentsJson`(String，必填 JSON 数组字符串，如 `"[]"`) | 提交任务回执：写 `task_receipt` 并更新 `task_assignment.receipt_text/receipt_at`；返回 `{"receiptId": Long}` |
+| POST | `/api/tasks/assignments/{id}/receipt` | Path：`id`(assignmentId)；Body：`submitterId`(Long，可空)、`content`(String)、`attachmentsJson`(String，必填 JSON 数组字符串，如 `"[]"`；元素可为数字 `fileAssetId`、对象 `{"fileAssetId": Long}` / `{"id": Long}`，纯字符串视为旧文件名格式忽略) | 提交任务回执：先解析 `attachmentsJson` 中的 `fileAssetId`，逐个校验 `file_asset` 存在且 `object_key` 非空（否则 400），校验通过后写 `FILE_ATTACH` 审计（`operator_id=submitterId`，`target_type='FILE'`），再写 `task_receipt`（`attachments` 原样保存）并更新 `task_assignment.receipt_text/receipt_at`；返回 `{"receiptId": Long}` |
 | PUT | `/api/tasks/assignments/{id}/progress` | Path：`id`(assignmentId)；Body：`status`(`TODO`/`DOING`/`DONE`/`BLOCKED`)、`progress`(Integer，0-100) | 更新任务状态与进度；返回 `{"assignmentId": Long, "status": String, "progress": int}` |
 | GET | `/api/tasks/task-books/{id}/summary` | Path：`id`(bookId) | 任务书汇总：`{total, doneCount, completionRate, overdueCount, receiptSummary: {assigneeId: [receiptText...]}}` |
 | GET | `/api/tasks/task-books/{id}/weekly-report` | Path：`id`(bookId) | 导出 Markdown 周报（`Content-Type: text/markdown;charset=UTF-8`），包含周期、汇总指标与责任人/任务/状态/进度/回执表格 |
@@ -68,8 +68,8 @@
 | --- | --- | --- | --- |
 | GET | `/api/chat/conversations` | 无 | 当前演示用户（固定 `userId=1`）的会话列表：`[{id, type, refId, title, lastMsgAt, unreadCount}]` |
 | POST | `/api/chat/conversations` | Body：`type`(String，`TASK`/`DOC`/`REVIEW`/`DIRECT`)、`refId`(Long，可空)、`title`(String) | 创建或加入会话；返回 `{"conversationId": Long}` |
-| GET | `/api/chat/conversations/{id}/messages` | Path：`id`；Query：`after`（Long，默认 0） | 增量拉取消息（`id > after`）：`[{id, conversationId, senderId, content, msgType, fileAssetId, createdAt}]` |
-| POST | `/api/chat/conversations/{id}/messages` | Path：`id`；Body：`senderId`(Long，可空，默认 1)、`content`(String)、`msgType`(String，可空，`TEXT`/`FILE`/`SYSTEM`)、`fileAssetId`(Long，可空) | 发送消息并向订阅者推送；返回 `{"messageId": Long}` |
+| GET | `/api/chat/conversations/{id}/messages` | Path：`id`；Query：`after`（Long，默认 0） | 增量拉取消息（`id > after`）：`[{id, conversationId, senderId, content, msgType, fileAssetId, createdAt, fileUrl}]`；`msgType=FILE` 且 `fileAssetId` 非空时 `fileUrl` 为 300 秒有效的预签名下载地址，其它类型为 `null` |
+| POST | `/api/chat/conversations/{id}/messages` | Path：`id`；Body：`senderId`(Long，可空，默认 1)、`content`(String)、`msgType`(String，可空，`TEXT`/`FILE`/`SYSTEM`)、`fileAssetId`(Long，`msgType=FILE` 时必填) | 发送消息并向订阅者推送；`msgType=FILE` 时校验 `fileAssetId` 对应的 `file_asset` 存在且 `object_key` 非空（缺失、为空或不存在均返回 400），写 `FILE_ATTACH` 审计（`operator_id=senderId`、`target_type='FILE'`），推送 payload 带 `fileUrl`；`msgType=FILE` 返回 `{"messageId": Long, "fileAssetId": Long, "fileUrl": String}`，其它类型返回 `{"messageId": Long}` |
 | PUT | `/api/chat/conversations/{id}/read` | Path：`id`；Body：`msgId`(Long) | 推进已读游标；返回 `{"status": "OK"}` |
 
 **WebSocket `/ws/notify`**
