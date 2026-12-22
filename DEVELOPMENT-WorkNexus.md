@@ -1120,6 +1120,13 @@ git ls-files | grep -E '(^|/)(\.env|.*\.log|target/|dist/)' || echo "clean"
 | W2-2 | PARSE + FULL_PIPELINE 主干 + SSE 进度 | 样例文档端到端跑通，task_step 每步有记录 |
 | W2-3 | CLASSIFY_ONLY 链路（LLM 分类工具） | 结构化文件导入→分类→归档跑通 |
 
+> **W2 状态：已完成（2026-12-22）**。三单逐单验收、逐单提交推送。
+> - W2-1 commit `2cc0244`：`ImportService.importDocument` 加 `@Transactional`，file_asset + document(仅 UPLOAD_DOC) + data_record + import_operation 四表同提交；事务提交后经 `@TransactionalEventListener(AFTER_COMMIT)` 发布 DocumentImportedEvent。验收：`bash mvn-local.sh -pl worknexus-api -am test`，ImportIntegrationTest 3 例（四表同提交 / IMPORT_STRUCT 不建 document / 300 字符 fileName 触发 STRICT 回滚四表 0 行）。
+> - W2-2 commit `1c995b9`：FULL_PIPELINE 主干用 W1 的 TaskStateMachine 走 PENDING->PARSING->AGENT_RECONSTRUCTING->VALIDATING->CLASSIFYING->ARCHIVED->DONE，每步写 task_step；ProgressHub 用强类型 SseEmitter 推送进度；POST /api/pipeline/full、GET /api/pipeline/tasks/{taskId}/progress。Agent/VALIDATE/Classify 本阶段为可替换桩，W3 换 LLM 实现。验收 Build SUCCESS，PipelineIntegrationTest 2 例 + ProgressHubTest 1 例。
+> - W2-3 commit `1f48d6d`：CLASSIFY_ONLY 链路，CategoryQueryTool 接口 + RuleCategoryQueryTool（按 category.rule_expr 规则匹配，W3/W6 可换 LLM 实现），ClassifyOnlyService 走 PENDING->PARSING->CLASSIFYING->ARCHIVED->DONE 写 3 条 task_step 并同步 data_record.category_id。验收 ClassifyOnlyIntegrationTest 1 例全过。
+> - 全量回归：`bash mvn-local.sh -pl worknexus-api -am test` = 117(domain) + 8(api) 用例全过，BUILD SUCCESS。
+> - 技术说明：持久层沿用 JdbcTemplate（未引入 MyBatis-Plus）；infra 增 domain 依赖（ImportService 需复用 SourceType/PipelineCode），pipeline 增 spring-boot-starter-webmvc（ProgressHub 强类型 SseEmitter），均为必要依赖。凭据仍走 gitignored `.env`。
+
 ### W3 — Agent + VALIDATE + 分类归档
 
 | 工作单 | 目标 | 验收 |
