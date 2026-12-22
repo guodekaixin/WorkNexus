@@ -1235,6 +1235,7 @@ git ls-files | grep -E '(^|/)(\.env|.*\.log|target/|dist/)' || echo "clean"
 > 排期顺序：W7-1 -> W7-2/W7-3/W7-4（可串行，均依赖 W7-1）-> W7-6；W7-5 独立可插前。W7 完成后 B-1/B-2/B-3(MinIO) 关闭，B-3(Redis)、B-4(Qdrant)、B-5、B-6 仍为未排期。
 >
 > **W7-1 已完成（2026-12-22，commit `52c000d`）**：V4 加 `file_asset.object_key`/`bucket`（38 表不变）；`io.minio:minio:8.5.15` + `StorageService`/`InMemoryStorageService`（默认 stub 离线）/`MinioStorageService`（私有桶懒创建、SigV4 预签名）；`FileController` 的 `POST /api/files/upload`（扩展名/大小/`workspace.quota_bytes` 校验 + `FILE_UPLOAD` 审计）、`GET /api/files/{id}/url`、`GET /api/files/{id}`；决策回写。PM 验收：`bash mvn-local.sh test` 173 用例全绿（117 domain + 56 api，含 StorageIntegrationTest 4 例）；真实 MinIO 端到端（compose 起 `pgsty/minio:latest` + fat jar `STORAGE_PROVIDER=minio`）上传 218B PNG -> 预签名 URL -> 下载字节完全一致、元数据可读。
+> **W7-2 已完成（2026-12-22，commit `2957b9a`）**：`ImportRequest.fileAssetId` + `ImportService` 复用已上传 `file_asset`（校验 `object_key` 非空、空元数据回填、不重复插行）、`payloadJson` 为空写 `{}` 支持图片/视频仅登记元数据；`API.md` 补 `/api/imports` 与 `/api/files` 三接口；`scripts/demo.sh` 主线 1 改为"先上传文本与 PNG -> 预签名 URL -> 带 fileAssetId 导入 -> 流水线"。顺带修复 `StorageIntegrationTest` 曾污染 demo workspace(id=1) 配额的测试隔离问题（迁到 99001 并 @AfterEach 清理，fixture 显式把 workspace 1 配额抬到 1GiB）。PM 验收：`bash mvn-local.sh test` 177 用例全绿（117 domain + 60 api，含 ImportStorageIntegrationTest 4 例）；起 fat jar 跑 `BASE_URL=http://localhost:18090 bash scripts/demo.sh` -> `DEMO OK`（文本 fileAssetId 502 与图片 503 上传/导入、图片仅登记文档 549、文本流水线 550/792/394 全通）。
 
 ---
 
