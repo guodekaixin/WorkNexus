@@ -18,6 +18,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
 
@@ -163,6 +166,34 @@ class StorageIntegrationTest {
         IllegalArgumentException metaError = assertThrows(
                 IllegalArgumentException.class, () -> fileController.metadata(999999L));
         assertEquals("file_asset not found: 999999", metaError.getMessage());
+    }
+
+    @Test
+    void shouldServePresignedInMemoryUrlExactBytes() {
+        MockMultipartFile file =
+                new MockMultipartFile("file", "pic.png", "image/png", PNG_BYTES);
+        Map<String, Object> uploaded = fileController.upload(file, TEST_WORKSPACE_ID, 101L);
+        Long fileAssetId = ((Number) uploaded.get("fileAssetId")).longValue();
+        String objectKey = (String) uploaded.get("objectKey");
+
+        String url = (String) fileController.getUrl(fileAssetId, 300).get("url");
+        assertEquals("/api/files/in-memory/" + objectKey + "?expires=300", url);
+
+        String path = url.substring("/api/files".length());
+        int query = path.indexOf('?');
+        if (query >= 0) {
+            path = path.substring(0, query);
+        }
+        String key = path.substring("/in-memory".length());
+        ResponseEntity<byte[]> response = fileController.downloadInMemory(key);
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertEquals(MediaType.APPLICATION_OCTET_STREAM, response.getHeaders().getContentType());
+        assertArrayEquals(PNG_BYTES, response.getBody());
+
+        ResponseEntity<byte[]> missing =
+                fileController.downloadInMemory("/w/99001/missing/file.png");
+        assertEquals(HttpStatus.NOT_FOUND, missing.getStatusCode());
     }
 
     private int count(String table) {

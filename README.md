@@ -64,7 +64,7 @@ compose 启动四个服务：
 | `redis` | `6380:6379` |
 | `minio` | `9000:9000`、`9001:9001` |
 
-注意：compose 需要 `.env` 中的 `MYSQL_ROOT_PASSWORD`（缺失会直接报错退出）；`app` 会使用它作为数据库口令。容器内应用地址为 `http://localhost:8081`。
+注意：compose 需要 `.env` 中的 `MYSQL_ROOT_PASSWORD`（缺失会直接报错退出）；`app` 会使用它作为数据库口令。容器内应用地址为 `http://localhost:8081`。`app:8081` 默认使用 compose 内的 MinIO 对象存储。
 
 ## 环境变量
 
@@ -86,8 +86,9 @@ compose 启动四个服务：
 
 `scripts/demo.sh` 覆盖四条主线，并在结束时打印 `DEMO OK`：
 
-1. **导入 -> 流水线 -> 归档**：`POST /api/imports` -> `POST /api/pipeline/full` -> SSE 进度 -> 审计日志查询。
+1. **导入 -> 流水线 -> 归档**：上传文本/图片 -> 预签名 URL 真实下载并逐字节比对 -> `POST /api/imports` -> `POST /api/pipeline/full` -> 读回 `RECONSTRUCT` 快照 -> SSE 进度 -> 审计日志查询。
 2. **低置信 -> 人工确认**：导入未知类型文档 -> `POST /api/pipeline/classify-smart` 触发 `needHuman` -> 查询待复核队列 -> 提交人工改判并回流评测集。
+   - 主线 2B 展示 Agent EXCEPTION 补救 + agent_run/agent_step 证据：导入非法 `doc_type` 样本触发校验失败与 Agent 重试，并读回 `VALIDATE` 快照。
 3. **任务书 -> 分发 -> 回执**：创建模板与任务书 -> 发布（按人）-> 提交回执 -> 更新进度 -> 查看汇总与周报。
 4. **下发 -> 确认 -> 只读查看 -> 撤销**：下发并生成副本 -> 接收 -> 只读查看（200）-> 撤销 -> 再查看（403）-> 反向下发（403 + 40303）-> 审计日志。
 

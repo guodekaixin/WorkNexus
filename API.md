@@ -22,6 +22,7 @@
 字段说明：
 
 - `file`：允许扩展名 `png/jpg/jpeg/gif/webp`、`mp4/mov/webm`、`pdf/doc/docx/xls/xlsx/csv/json/txt/md/zip`，Content-Type 需在白名单内。
+- 预签名 URL 的真实下载用途：对 `GET /api/files/{id}/url` 返回的 `url` 直接发起 HTTP GET 即可下载对象原始字节（`scripts/demo.sh` 主线 1 下载后与上传文件逐字节比对）。
 - `fileAssetId`：`file_asset.id`，可再传给 `POST /api/imports` 的 `fileAssetId` 复用。
 - `objectKey`：对象存储 key，格式 `w/{workspaceId}/{yyyyMM}/{uuid}.{ext}`。
 - `bucket`：对象存储桶名（`worknexus.storage.bucket`，默认 `worknexus`）。

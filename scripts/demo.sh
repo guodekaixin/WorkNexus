@@ -192,7 +192,25 @@ echo "   imageFileAssetId=$IMAGE_FILE_ASSET_ID"
 api GET "/api/files/$TEXT_FILE_ASSET_ID" "" 200
 echo "   文本文件元数据: $LAST_BODY"
 api GET "/api/files/$TEXT_FILE_ASSET_ID/url" "" 200
+TEXT_FILE_PRESIGNED_URL="$(printf '%s' "$LAST_BODY" | json_get "d['url']")"
 echo "   文本文件预签名 URL 摘要: $(printf '%s' "$LAST_BODY" | json_get "d['url'][:80]")... (expiresSeconds=$(printf '%s' "$LAST_BODY" | json_get "d['expiresSeconds']"))"
+TEXT_FILE_DOWNLOAD_URL="$BASE_URL$TEXT_FILE_PRESIGNED_URL"
+case "$TEXT_FILE_PRESIGNED_URL" in
+  http://*|https://*) TEXT_FILE_DOWNLOAD_URL="$TEXT_FILE_PRESIGNED_URL" ;;
+esac
+DOWNLOADED_TEXT_FILE="$TMP_DIR/downloaded-$TS.txt"
+echo "→ 预签名 URL 真实下载文本文件: $DOWNLOADED_TEXT_FILE"
+curl -sS -o "$(path_for_native "$DOWNLOADED_TEXT_FILE")" "$TEXT_FILE_DOWNLOAD_URL" || {
+  echo "✗ 文本文件下载失败: $TEXT_FILE_DOWNLOAD_URL" >&2
+  exit 1
+}
+if cmp -s "$TEXT_FILE" "$DOWNLOADED_TEXT_FILE"; then
+  DOWNLOADED_SIZE="$(wc -c < "$DOWNLOADED_TEXT_FILE" | tr -d '[:space:]')"
+  echo "← 下载字节一致: sizeBytes=$DOWNLOADED_SIZE"
+else
+  echo "✗ 下载内容与上传文件字节不一致: $TEXT_FILE_PRESIGNED_URL" >&2
+  exit 1
+fi
 api GET "/api/files/$IMAGE_FILE_ASSET_ID" "" 200
 echo "   图片文件元数据: $LAST_BODY"
 api GET "/api/files/$IMAGE_FILE_ASSET_ID/url" "" 200
@@ -223,6 +241,10 @@ else
   echo "   (3 秒内无事件：流水线已同步执行完成，符合预期)"
 fi
 
+api GET "/api/tasks/$TASK_ID/snapshots/RECONSTRUCT" "" 200
+echo "   RECONSTRUCT snapshotKey=$(printf '%s' "$LAST_BODY" | json_get "d['snapshotKey']")"
+echo "   RECONSTRUCT content[:160]=$(printf '%s' "$LAST_BODY" | json_get "d['content'][:160]")"
+
 api GET "/api/audit-logs?targetType=DOCUMENT&targetId=$DOCUMENT_ID&limit=5" "" 200
 echo "   审计日志: $LAST_BODY"
 
@@ -250,6 +272,38 @@ else
   api POST "/api/reviews/$REVIEW_ID/submit" "$SUBMIT_PAYLOAD" 200
   echo "   status=$(printf '%s' "$LAST_BODY" | json_get "d['status']"), evalDatasetId=$(printf '%s' "$LAST_BODY" | json_get "d['evalDatasetId']")"
 fi
+
+echo
+echo "===== 主线 2B：Agent EXCEPTION 补救 ====="
+# 非法 doc_type（数字而非字符串）使 VALIDATE 失败，触发 Agent EXCEPTION 补救分支
+PAYLOAD2B='{"workspaceId":1,"operatorId":101,"fileName":"demo2b-'"$TS"'.txt","mime":"text/plain","sizeBytes":27,"sourceType":"UPLOAD_DOC","importMode":"FULL_PIPELINE","payloadJson":"{\"doc_type\":123,\"amount\":7}"}'
+api POST /api/imports "$PAYLOAD2B" 200
+RECORD2B="$(printf '%s' "$LAST_BODY" | json_get "d['dataRecordId']")"
+echo "   record2b=$RECORD2B (documentId=$(printf '%s' "$LAST_BODY" | json_get "d['documentId']"))"
+
+api POST /api/pipeline/full "{\"dataRecordId\":$RECORD2B}" 200
+TASK_ID_2B="$(printf '%s' "$LAST_BODY" | json_get "d['taskId']")"
+echo "   taskId=$TASK_ID_2B"
+
+TRIGGER_REASON="$(db_query "SELECT trigger_reason FROM agent_run WHERE task_id=$TASK_ID_2B ORDER BY id DESC LIMIT 1")"
+if [ "$TRIGGER_REASON" != "EXCEPTION" ]; then
+  echo "✗ 主线 2B 期望 agent_run.trigger_reason=EXCEPTION，实际: $TRIGGER_REASON" >&2
+  exit 1
+fi
+AGENT_STEP_COUNT="$(db_query "SELECT COUNT(*) FROM agent_step WHERE run_id=(SELECT id FROM agent_run WHERE task_id=$TASK_ID_2B ORDER BY id DESC LIMIT 1)")"
+if ! [[ "$AGENT_STEP_COUNT" =~ ^[0-9]+$ ]] || [ "$AGENT_STEP_COUNT" -le 0 ]; then
+  echo "✗ 主线 2B 期望 agent_step 数 > 0，实际: $AGENT_STEP_COUNT" >&2
+  exit 1
+fi
+TASK_STATUS_2B="$(db_query "SELECT status FROM process_task WHERE id=$TASK_ID_2B")"
+echo "   trigger_reason=$TRIGGER_REASON, agent_step=$AGENT_STEP_COUNT, taskStatus=$TASK_STATUS_2B"
+if [ "$TASK_STATUS_2B" = "MANUAL_REVIEW" ]; then
+  echo "   流水线转入 MANUAL_REVIEW（非法 doc_type 校验仍失败，属预期）"
+fi
+
+api GET "/api/tasks/$TASK_ID_2B/snapshots/VALIDATE" "" 200
+echo "   VALIDATE snapshotKey=$(printf '%s' "$LAST_BODY" | json_get "d['snapshotKey']")"
+echo "   VALIDATE content[:160]=$(printf '%s' "$LAST_BODY" | json_get "d['content'][:160]")"
 
 echo
 echo "===== 主线 3：任务书 -> 分发 -> 回执 ====="

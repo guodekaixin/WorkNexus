@@ -2,6 +2,7 @@ package com.worknexus.api.files;
 
 import com.worknexus.common.TraceContext;
 import com.worknexus.infra.files.FileAssetService;
+import com.worknexus.infra.storage.InMemoryStorageService;
 import com.worknexus.infra.storage.StorageConfig;
 import com.worknexus.infra.storage.StorageService;
 import java.io.IOException;
@@ -22,6 +23,7 @@ import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
@@ -154,6 +156,24 @@ public class FileController {
 
     public Map<String, Object> getUrl(Long id, Integer expiresSeconds) {
         return getUrl(id, expiresSeconds, null);
+    }
+
+    @GetMapping("/in-memory/{*key}")
+    public ResponseEntity<byte[]> downloadInMemory(@PathVariable("key") String key) {
+        if (!(storageService instanceof InMemoryStorageService inMemory)) {
+            return ResponseEntity.notFound().build();
+        }
+        String objectKey = key != null && key.startsWith("/") ? key.substring(1) : key;
+        if (objectKey == null || objectKey.isEmpty()) {
+            return ResponseEntity.notFound().build();
+        }
+        byte[] bytes = inMemory.get(objectKey);
+        if (bytes == null) {
+            return ResponseEntity.notFound().build();
+        }
+        return ResponseEntity.ok()
+                .contentType(MediaType.APPLICATION_OCTET_STREAM)
+                .body(bytes);
     }
 
     @GetMapping("/{id}")
