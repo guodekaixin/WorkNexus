@@ -38,20 +38,23 @@ class StorageIntegrationTest {
     @Autowired
     private FileController fileController;
 
+    private static final long TEST_WORKSPACE_ID = 99001L;
+
     @BeforeEach
     void prepareFixture() {
         TraceContext.clear();
         jdbcTemplate.update("DELETE FROM file_asset");
         jdbcTemplate.update("DELETE FROM audit_log");
-        jdbcTemplate.update("DELETE FROM workspace WHERE id = 1");
+        jdbcTemplate.update("DELETE FROM workspace WHERE id = " + TEST_WORKSPACE_ID);
         jdbcTemplate.update(
                 "INSERT INTO workspace (id, type, owner_id, dept_id, name, quota_bytes) "
-                        + "VALUES (1, 'DOC', 101, 1, 'Demo', 1073741824)");
+                        + "VALUES (" + TEST_WORKSPACE_ID + ", 'DOC', 101, 1, 'Demo', 1073741824)");
     }
 
     @AfterEach
     void clearContext() {
         TraceContext.clear();
+        jdbcTemplate.update("DELETE FROM workspace WHERE id = " + TEST_WORKSPACE_ID);
     }
 
     @Test
@@ -61,13 +64,13 @@ class StorageIntegrationTest {
 
         MockMultipartFile file =
                 new MockMultipartFile("file", "pic.png", "image/png", PNG_BYTES);
-        Map<String, Object> uploaded = fileController.upload(file, 1L, 101L);
+        Map<String, Object> uploaded = fileController.upload(file, TEST_WORKSPACE_ID, 101L);
 
         Long fileAssetId = ((Number) uploaded.get("fileAssetId")).longValue();
         String objectKey = (String) uploaded.get("objectKey");
         assertNotNull(fileAssetId);
         assertNotNull(objectKey);
-        assertTrue(objectKey.startsWith("w/1/"));
+        assertTrue(objectKey.startsWith("w/99001/"));
         assertTrue(objectKey.endsWith(".png"));
         assertEquals(PNG_BYTES.length, ((Number) uploaded.get("sizeBytes")).intValue());
         assertEquals("pic.png", uploaded.get("fileName"));
@@ -78,7 +81,7 @@ class StorageIntegrationTest {
                 "SELECT workspace_id, uploader_id, file_name, mime, size_bytes, object_key, bucket "
                         + "FROM file_asset WHERE id = ?",
                 fileAssetId);
-        assertEquals(1L, ((Number) row.get("workspace_id")).longValue());
+        assertEquals(TEST_WORKSPACE_ID, ((Number) row.get("workspace_id")).longValue());
         assertEquals(101L, ((Number) row.get("uploader_id")).longValue());
         assertEquals("pic.png", row.get("file_name"));
         assertEquals("image/png", row.get("mime"));
@@ -107,7 +110,7 @@ class StorageIntegrationTest {
 
         Map<String, Object> metadata = fileController.metadata(fileAssetId);
         assertEquals(fileAssetId, ((Number) metadata.get("id")).longValue());
-        assertEquals(1L, ((Number) metadata.get("workspaceId")).longValue());
+        assertEquals(TEST_WORKSPACE_ID, ((Number) metadata.get("workspaceId")).longValue());
         assertEquals(101L, ((Number) metadata.get("uploaderId")).longValue());
         assertEquals("pic.png", metadata.get("fileName"));
         assertEquals("image/png", metadata.get("mime"));
@@ -123,7 +126,7 @@ class StorageIntegrationTest {
                 "file", "bad.exe", "application/octet-stream",
                 "MZ".getBytes(StandardCharsets.UTF_8));
 
-        assertThrows(IllegalArgumentException.class, () -> fileController.upload(file, 1L, 101L));
+        assertThrows(IllegalArgumentException.class, () -> fileController.upload(file, TEST_WORKSPACE_ID, 101L));
 
         assertEquals(0, count("file_asset"));
         assertEquals(0, count("audit_log"));
@@ -131,11 +134,13 @@ class StorageIntegrationTest {
 
     @Test
     void shouldRejectWhenWorkspaceQuotaExceeded() {
-        jdbcTemplate.update("UPDATE workspace SET quota_bytes = ? WHERE id = 1", PNG_BYTES.length - 1);
+        jdbcTemplate.update(
+                "UPDATE workspace SET quota_bytes = ? WHERE id = " + TEST_WORKSPACE_ID,
+                PNG_BYTES.length - 1);
         MockMultipartFile file =
                 new MockMultipartFile("file", "pic.png", "image/png", PNG_BYTES);
 
-        assertThrows(IllegalArgumentException.class, () -> fileController.upload(file, 1L, 101L));
+        assertThrows(IllegalArgumentException.class, () -> fileController.upload(file, TEST_WORKSPACE_ID, 101L));
 
         assertEquals(0, count("file_asset"));
         assertEquals(0, count("audit_log"));
@@ -146,7 +151,7 @@ class StorageIntegrationTest {
         MockMultipartFile file =
                 new MockMultipartFile("file", "pic.png", "image/png", PNG_BYTES);
         Long fileAssetId =
-                ((Number) fileController.upload(file, 1L, 101L).get("fileAssetId")).longValue();
+                ((Number) fileController.upload(file, TEST_WORKSPACE_ID, 101L).get("fileAssetId")).longValue();
 
         assertEquals(60, ((Number) fileController.getUrl(fileAssetId, 10).get("expiresSeconds")).intValue());
         assertEquals(3600, ((Number) fileController.getUrl(fileAssetId, 9999).get("expiresSeconds")).intValue());

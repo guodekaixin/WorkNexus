@@ -4,6 +4,8 @@ import com.worknexus.domain.imports.ImportRequest;
 import com.worknexus.domain.imports.SourceType;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
+import java.util.List;
+import java.util.Map;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
@@ -22,6 +24,14 @@ public class ImportRepository {
 
     public ImportRepository(JdbcTemplate jdbcTemplate) {
         this.jdbcTemplate = jdbcTemplate;
+    }
+
+    public Map<String, Object> findFileAsset(Long fileAssetId) {
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                "SELECT id, workspace_id, file_name, mime, size_bytes, object_key, bucket "
+                        + "FROM file_asset WHERE id = ?",
+                fileAssetId);
+        return rows.isEmpty() ? null : rows.get(0);
     }
 
     public Long insertFileAsset(ImportRequest req) {
@@ -60,6 +70,11 @@ public class ImportRepository {
 
     public Long insertDataRecord(ImportRequest req, Long documentId) {
         Long effectiveDocumentId = req.getSourceType() == SourceType.UPLOAD_DOC ? documentId : null;
+        String payload = req.getPayloadJson();
+        if (payload == null || payload.isBlank()) {
+            payload = "{}";
+        }
+        final String effectivePayload = payload;
         KeyHolder keyHolder = new GeneratedKeyHolder();
         jdbcTemplate.update(connection -> {
             PreparedStatement ps = connection.prepareStatement(
@@ -68,7 +83,7 @@ public class ImportRepository {
                     Statement.RETURN_GENERATED_KEYS);
             ps.setObject(1, effectiveDocumentId);
             ps.setObject(2, req.getWorkspaceId());
-            ps.setString(3, req.getPayloadJson());
+            ps.setString(3, effectivePayload);
             ps.setString(4, req.getSourceType().name());
             return ps;
         }, keyHolder);

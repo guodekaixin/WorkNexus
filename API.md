@@ -9,7 +9,22 @@
 
 | 方法 | 路径 | 请求体 / 查询参数 | 说明 |
 | --- | --- | --- | --- |
-| POST | `/api/imports` | Body：`workspaceId`(Long)、`operatorId`(Long)、`fileName`(String)、`mime`(String)、`sizeBytes`(Long)、`sourceType`(`UPLOAD_DOC`/`IMPORT_STRUCT`/`DISTRIBUTED_COPY`)、`importMode`(`FULL_PIPELINE`/`CLASSIFY_ONLY`)、`payloadJson`(String，结构化载荷 JSON 字符串)、`traceId`(String，可空) | 同一事务写入 `file_asset` -> `document`（仅 `UPLOAD_DOC`）-> `data_record` -> `import_operation`；返回 `{"documentId": Long, "dataRecordId": Long}`（非 `UPLOAD_DOC` 时 `documentId` 为 `null`） |
+| POST | `/api/imports` | Body：`workspaceId`(Long)、`operatorId`(Long)、`fileName`(String)、`mime`(String)、`sizeBytes`(Long)、`sourceType`(`UPLOAD_DOC`/`IMPORT_STRUCT`/`DISTRIBUTED_COPY`)、`importMode`(`FULL_PIPELINE`/`CLASSIFY_ONLY`)、`payloadJson`(String，结构化载荷 JSON 字符串；为 `null` 或空白时写入 `{}`)、`traceId`(String，可空)、`fileAssetId`(Long，可空，指向 `/api/files/upload` 已上传对象) | 同一事务写入 `file_asset` -> `document`（仅 `UPLOAD_DOC`）-> `data_record` -> `import_operation`；返回 `{"documentId": Long, "dataRecordId": Long}`（非 `UPLOAD_DOC` 时 `documentId` 为 `null`）。传 `fileAssetId` 时复用该已上传 `file_asset`（不新增行，且要求其 `object_key` 非空，否则 400），`fileName`/`mime`/`sizeBytes` 为空时从该记录回填；不传 `fileAssetId` 时沿用旧行为（新建 `file_asset`，`object_key` 为 `null`） |
+
+### 原文件 FileController（`/api/files`）
+
+| 方法 | 路径 | 请求体 / 查询参数 | 说明 |
+| --- | --- | --- | --- |
+| POST | `/api/files/upload` | `multipart/form-data`：`file`(文件，必填)、`workspaceId`(Long，必填)、`uploaderId`(Long，可空) | 校验扩展名、Content-Type、大小上限（`worknexus.storage.max-file-size`）与 workspace 配额后写入对象存储，新增 `file_asset`（含 `object_key`/`bucket`）并写 `FILE_UPLOAD` 审计；返回 `{fileAssetId, objectKey, bucket, sizeBytes, fileName, mime}` |
+| GET | `/api/files/{id}/url` | Path：`id`(fileAssetId)；Query：`expiresSeconds`(Integer，可空，默认 300，限制 60-3600) | 返回对象存储预签名下载地址：`{url, expiresSeconds}`；`file_asset` 不存在返回 400 |
+| GET | `/api/files/{id}` | Path：`id`(fileAssetId) | 返回文件元数据：`{id, workspaceId, uploaderId, fileName, mime, sizeBytes, objectKey, bucket, createdAt}`；`file_asset` 不存在返回 400 |
+
+字段说明：
+
+- `file`：允许扩展名 `png/jpg/jpeg/gif/webp`、`mp4/mov/webm`、`pdf/doc/docx/xls/xlsx/csv/json/txt/md/zip`，Content-Type 需在白名单内。
+- `fileAssetId`：`file_asset.id`，可再传给 `POST /api/imports` 的 `fileAssetId` 复用。
+- `objectKey`：对象存储 key，格式 `w/{workspaceId}/{yyyyMM}/{uuid}.{ext}`。
+- `bucket`：对象存储桶名（`worknexus.storage.bucket`，默认 `worknexus`）。
 
 ## 2. 流水线 Pipeline / ClassifyOnly / SmartClassify
 

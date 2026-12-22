@@ -51,14 +51,15 @@ INSERT IGNORE INTO user_role (user_id, role_id) VALUES
   (103, 3),
   (104, 2);
 
--- 演示工作空间
-INSERT INTO workspace (id, type, owner_id, dept_id, name) VALUES
-  (1, 'DOC', 101, 1, 'Demo Workspace')
+-- 演示工作空间（幂等：已存在时不平掉配额，只保证至少 1GiB）
+INSERT INTO workspace (id, type, owner_id, dept_id, name, quota_bytes) VALUES
+  (1, 'DOC', 101, 1, 'Demo Workspace', 1073741824)
 ON DUPLICATE KEY UPDATE
   type = VALUES(type),
   owner_id = VALUES(owner_id),
   dept_id = VALUES(dept_id),
-  name = VALUES(name);
+  name = VALUES(name),
+  quota_bytes = GREATEST(quota_bytes, 1073741824);
 
 -- 演示类目（不覆盖已有类目）
 INSERT IGNORE INTO category (id, parent_id, name, sort, rule_expr, auto_classify) VALUES

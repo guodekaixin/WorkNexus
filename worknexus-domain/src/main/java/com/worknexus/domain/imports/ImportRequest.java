@@ -16,6 +16,7 @@ public class ImportRequest {
     private PipelineCode importMode;
     private String payloadJson;
     private String traceId;
+    private Long fileAssetId;
 
     public ImportRequest() {
     }
@@ -111,5 +112,13 @@ public class ImportRequest {
 
     public void setTraceId(String traceId) {
         this.traceId = traceId;
+    }
+
+    public Long getFileAssetId() {
+        return fileAssetId;
+    }
+
+    public void setFileAssetId(Long fileAssetId) {
+        this.fileAssetId = fileAssetId;
     }
 }

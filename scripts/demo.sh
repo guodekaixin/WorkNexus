@@ -120,6 +120,32 @@ api() {
   fi
 }
 
+# 上传文件：POST /api/files/upload（multipart），打印请求与响应状态，校验期望状态码，结果正文放入 LAST_BODY
+# 参数：文件路径、MIME 类型、期望状态码（默认 200）
+upload_file() {
+  local file_path="$1"
+  local mime="$2"
+  local expect="${3:-200}"
+  local out="$TMP_DIR/upload.body"
+  local code
+
+  echo "→ POST /api/files/upload (file=$(basename "$file_path"), mime=$mime)"
+  code="$(curl -sS -o "$(path_for_native "$out")" -w '%{http_code}' \
+    -F "file=@$(path_for_native "$file_path");type=$mime" \
+    -F workspaceId=1 -F uploaderId=101 \
+    "$BASE_URL/api/files/upload")" || {
+    echo "请求失败: POST /api/files/upload" >&2
+    exit 1
+  }
+  echo "← HTTP $code"
+  LAST_BODY="$(cat "$out")"
+  if [ "$code" != "$expect" ]; then
+    echo "✗ POST /api/files/upload 期望 HTTP $expect，实际 HTTP $code" >&2
+    echo "响应体: $LAST_BODY" >&2
+    exit 1
+  fi
+}
+
 # 通过 mysql 客户端查询（用于 publish 响应未返回 assignmentId 时的兜底）
 db_query() {
   local sql="$1"
@@ -142,8 +168,44 @@ fi
 TS="$(date +%Y%m%d%H%M%S)"
 
 echo
-echo "===== 主线 1：导入 -> 流水线 -> 归档 ====="
-PAYLOAD1='{"workspaceId":1,"operatorId":101,"fileName":"demo-'"$TS"'.txt","mime":"text/plain","sizeBytes":12,"sourceType":"UPLOAD_DOC","importMode":"FULL_PIPELINE","payloadJson":"{\"title\":\"Demo Report\",\"amount\":100}"}'
+echo "===== 主线 1：先上传再导入 -> 流水线 -> 归档 ====="
+
+# 步骤 1：生成临时 UTF-8 文本文件并上传，得到 textFileAssetId
+TEXT_FILE="$TMP_DIR/demo-$TS.txt"
+printf '%s' '{"title":"Demo Report","amount":100}' > "$TEXT_FILE"
+upload_file "$TEXT_FILE" "text/plain" 200
+TEXT_FILE_ASSET_ID="$(printf '%s' "$LAST_BODY" | json_get "d['fileAssetId']")"
+echo "   文本上传响应: $LAST_BODY"
+echo "   textFileAssetId=$TEXT_FILE_ASSET_ID"
+
+# 步骤 2：生成临时 PNG 文件（PNG 魔数 + 任意字节）并上传，得到 imageFileAssetId
+PNG_FILE="$TMP_DIR/demo-image-$TS.png"
+"$PYTHON_BIN" -c 'import sys
+with open(sys.argv[1], "wb") as f:
+    f.write(b"\x89PNG\r\n\x1a\n" + b"W7-2-demo-png")' "$(path_for_native "$PNG_FILE")"
+upload_file "$PNG_FILE" "image/png" 200
+IMAGE_FILE_ASSET_ID="$(printf '%s' "$LAST_BODY" | json_get "d['fileAssetId']")"
+echo "   图片上传响应: $LAST_BODY"
+echo "   imageFileAssetId=$IMAGE_FILE_ASSET_ID"
+
+# 打印上传得到的文件元数据与预签名 URL 摘要
+api GET "/api/files/$TEXT_FILE_ASSET_ID" "" 200
+echo "   文本文件元数据: $LAST_BODY"
+api GET "/api/files/$TEXT_FILE_ASSET_ID/url" "" 200
+echo "   文本文件预签名 URL 摘要: $(printf '%s' "$LAST_BODY" | json_get "d['url'][:80]")... (expiresSeconds=$(printf '%s' "$LAST_BODY" | json_get "d['expiresSeconds']"))"
+api GET "/api/files/$IMAGE_FILE_ASSET_ID" "" 200
+echo "   图片文件元数据: $LAST_BODY"
+api GET "/api/files/$IMAGE_FILE_ASSET_ID/url" "" 200
+echo "   图片文件预签名 URL 摘要: $(printf '%s' "$LAST_BODY" | json_get "d['url'][:80]")... (expiresSeconds=$(printf '%s' "$LAST_BODY" | json_get "d['expiresSeconds']"))"
+
+# 步骤 3：图片仅登记元数据（带 fileAssetId、不传 payloadJson，不跑流水线）
+IMAGE_IMPORT_PAYLOAD="{\"workspaceId\":1,\"operatorId\":101,\"fileAssetId\":$IMAGE_FILE_ASSET_ID,\"sourceType\":\"UPLOAD_DOC\",\"importMode\":\"FULL_PIPELINE\"}"
+api POST /api/imports "$IMAGE_IMPORT_PAYLOAD" 200
+IMAGE_DOCUMENT_ID="$(printf '%s' "$LAST_BODY" | json_get "d['documentId']")"
+echo "   图片仅登记元数据: documentId=$IMAGE_DOCUMENT_ID（不跑流水线）"
+
+# 步骤 4：文本文件复用已上传 fileAssetId 导入（带 payloadJson），后续流水线与审计沿用原逻辑
+PAYLOAD1="{\"workspaceId\":1,\"operatorId\":101,\"fileAssetId\":$TEXT_FILE_ASSET_ID,\"sourceType\":\"UPLOAD_DOC\",\"importMode\":\"FULL_PIPELINE\",\"payloadJson\":\"{\\\"title\\\":\\\"Demo Report\\\",\\\"amount\\\":100}\"}"
 api POST /api/imports "$PAYLOAD1" 200
 DOCUMENT_ID="$(printf '%s' "$LAST_BODY" | json_get "d['documentId']")"
 DATA_RECORD_ID="$(printf '%s' "$LAST_BODY" | json_get "d['dataRecordId']")"
