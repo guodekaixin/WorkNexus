@@ -1135,6 +1135,13 @@ git ls-files | grep -E '(^|/)(\.env|.*\.log|target/|dist/)' || echo "clean"
 | W3-2 | VALIDATE（信息无损 + 格式合法）+ 重试≤2 + 转人工 | 构造信息有损样例，验证重试与超次转人工 |
 | W3-3 | 智能分类三级策略 + 归档记录 + 可解释 | 规则命中/LLM兜底/人工确认三路径测试 |
 
+> **W3 状态：已完成（2026-12-22）**。三单逐单验收、逐单提交推送。
+> - W3-1 commit `d00d877`：Agent 运行时 Plan-Execute + ReAct，domain 新增 TriggerReason/AgentPlan/Thought/Issue；pipeline 新增 ModelGateway 接口 + StubModelGateway（确定性离线桩）、AgentTool + 15 个工具（ToolRegistry 注册，白名单/同参重复检测/max_steps=8/cost cap）、AgentRuntime、AgentTraceRepository。ReconstructStage 委托 AgentRuntime，trace 落 agent_run/agent_step。验收：AgentRuntimeIntegrationTest 1 例 + ToolRegistryTest 3 例。
+> - W3-2 commit `9a5b1ab`：真实 VALIDATE（CoverageCalculator 覆盖率阈值 LOSSLESS_THRESHOLD=0.8 + FormatValidator 枚举/JSON 类型），ValidateResult 保留旧签名兼容 W2；PipelineOrchestrator 校验失败以 EXCEPTION 触发 Agent 重跑，最多 2 次，仍失败转 MANUAL_REVIEW 并写 review_queue(reason=AGENT_FAIL)。验收：ValidateIntegrationTest 2 例（有损样例重试并转人工 / 合法样例仍 DONE）。
+> - W3-3 commit `2813e41`：SmartClassifyService 三级策略（规则命中 RULE -> LLM 兜底 MODEL -> 人工确认写 review_queue CLASSIFY_UNCERTAIN），basis_ref 记录可解释理由；ModelGateway 增 classify 方法由 StubModelGateway 离线实现（doc_type 关键词 -> category.name）；POST /api/pipeline/classify-smart。验收：SmartClassifyIntegrationTest 3 例（规则/LLM/人工三路径）。
+> - 全量回归：`bash mvn-local.sh -pl worknexus-api -am test` = 117(domain) + 17(api) 用例全过，BUILD SUCCESS。
+> - 技术说明：本机无 LLM 凭据且不联网，ModelGateway 为确定性离线桩，接口签名预留以后接真实模型（DeepSeek/Qwen/vLLM）；未引入任何密钥或网络调用。agent trace 只写 agent_run/agent_step，task_step 仍保持 W2 的 5 条不变。凭据仍走 gitignored `.env`。
+
 ### W4 — 复核回流 + 评测
 
 | 工作单 | 目标 | 验收 |
