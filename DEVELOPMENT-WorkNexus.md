@@ -1208,12 +1208,30 @@ git ls-files | grep -E '(^|/)(\.env|.*\.log|target/|dist/)' || echo "clean"
 
 | 编号 | 事项 | 现状 | 为什么没进 W6 |
 |---|---|---|---|
-| B-1 | 设计 10.2：重构完成/任务发布/复核结果三类状态变更自动写 SYSTEM 会话消息 | 通知只落 `notification` 表，会话消息需手工 POST | W6 验收只要求四条主线可演示，主线里没强制校验 SYSTEM 消息；属于 W5 遗留，当时已标注"留待 W6"，W6 实际未收 |
-| B-2 | 演示主线 2 的 Agent 自动补救子分支 | 演示走 classify-smart `needHuman -> 人工改判`；Agent 自动重试分支有实现和测试，但演示脚本未走 | 演示脚本按"稳定可跑"选择确定性路径 |
-| B-3 | Redis / MinIO 实际接入 | 仅 compose 占位与具名卷，代码零引用；生产链路只用 MySQL | 设计 v1 明确"不引入 Redis/MinIO/MQ"为范围锁定决策，四服务只是 compose 形态对齐 |
-| B-4 | Qdrant 相似检索 / 经验库向量检索 | 未接 | 设计列为后续增强 |
+| B-1 | 设计 10.2：重构完成/任务发布/复核结果三类状态变更自动写 SYSTEM 会话消息 | 通知只落 `notification` 表，会话消息需手工 POST | **已排入 W7-5** |
+| B-2 | 演示主线 2 的 Agent 自动补救子分支 | 演示走 classify-smart `needHuman -> 人工改判`；Agent 自动重试分支有实现和测试，但演示脚本未走 | **已排入 W7-6** |
+| B-3 | Redis / MinIO 实际接入 | 仅 compose 占位与具名卷，代码零引用；生产链路只用 MySQL | MinIO **已排入 W7-1..W7-4**（大档）；Redis 仍未排期 |
+| B-4 | Qdrant 相似检索 / 经验库向量检索 | 未接 | 设计列为后续增强，未排期 |
 | B-5 | 20 并发导入压测与 P95 / Prometheus 指标暴露 | 未做；看板 P95 目前读 `process_task` 自己算 | 属设计 11.2/11.3 的性能与监控增强 |
 | B-6 | `document_distribution.acl_id` 指向的分享记录仅在 accept 时生成，未做 share 到期定时回收任务 | `hasExplicitGrant` 查询时判过期，无定时任务 | 查询时判过期已满足 ACL 语义，定时清理属运维增强 |
+
+### W7 - 对象存储（大档）+ 验收补强（规划中，未开工）
+
+> 决策（2026-12-22）：翻转阶段 1 "原文件不保存" 为 "保存原文件 + 留存 Prompt/输出快照"，并纳入 MinIO 大档：原文件上传下载、导入链路打通、快照留存、回执/聊天附件，同时补收 W6 漏收的 B-1/B-2。Redis 与 Qdrant 暂不排期。
+>
+> 执行方式同 W1-W6：每单写 `docs/W7-x-TASK.md` -> 委派 Claude Code -> PM 亲自重跑验收与看 diff -> 逐单 commit + push。
+> 存储实现策略：优先用 S3 兼容客户端（MinIO Java SDK 或 AWS SDK v2，先验证依赖可解析；若离线则用 JDK HttpClient + SigV4 兜底）；默认 provider 为内存桩保证 `bash mvn-local.sh test` 离线通过，`STORAGE_PROVIDER=minio` 切真 MinIO。所有密钥走 gitignored `.env`。
+
+| 工作单 | 目标 | 关键改动 | 验收 | 依赖 |
+|---|---|---|---|---|
+| W7-1 | 存储地基 + 原文件上传/预签名下载 + 决策回写 | V4 迁移给 `file_asset` 加 `object_key`/`bucket`；`worknexus-infra` 加 `StorageService`（put/presign/delete）与 MinIO/桩双实现；`worknexus-api` 加 `POST /api/files/upload`（multipart，图片/视频/PDF）、`GET /api/files/{id}/url`（短期预签名）、`GET /api/files/{id}`；私有桶自动创建、对象键 `w/{workspaceId}/yyyyMM/{uuid}.{ext}`、multipart 大小上限 + `workspace.quota_bytes` 校验；DESIGN.md 297/354 与开发文档决策索引回写 | StorageIntegrationTest（桩：上传入库/预签名/删除/配额拒绝/非法类型拒绝）+ compose 起 MinIO 做真实上传下载手工验证 | 无 |
+| W7-2 | 导入链路与原文件打通 | `POST /api/imports` 支持 `fileAssetId` 复用已上传对象（不再重复插 `file_asset`）；未传时保持旧 JSON 导入兼容；图片/视频可作为仅登记元数据的文件上传，不要求可解析文本 | ImportStorageIntegrationTest（带 fileAssetId 导入、无 fileAssetId 回归、四表事务）+ `scripts/demo.sh` 加"先上传再导入"步骤 | W7-1 |
+| W7-3 | `task_step.snapshot_key` 快照留存 | 流水线 PARSE/RECONSTRUCT/VALIDATE/CLASSIFY 各步把 Prompt/输出文本写不可变对象快照（内容寻址 `snapshots/{taskId}/{step}-{hash}.txt`）并回写 `task_step.snapshot_key`；新增 `GET /api/tasks/{taskId}/snapshots/{step}` 读回；失败步骤也写输入快照 | SnapshotIntegrationTest（full pipeline 后每步 snapshot_key 非空且内容可复现）+ 看板/SSE 不受影响 | W7-1 |
+| W7-4 | 回执附件与聊天 FILE 消息 | `TaskService.submitReceipt` 的 `attachmentsJson` 与聊天 `FILE` 消息绑定 `fileAssetId`，校验存在并返回预签名 URL；审计覆盖文件访问 | AttachmentIntegrationTest（回执附件、聊天 FILE 消息、无授权访问拒绝） | W7-1 |
+| W7-5 | B-1 三类状态变更自动写 SYSTEM 会话消息 | 重构完成（PipelineOrchestrator）、任务发布（TaskService.publishBook）、复核结果（ReviewService.submit/approveAgent）同步写 SYSTEM 消息到绑定会话；失败记日志不阻断主链路 | SystemMessageIntegrationTest 3 例 + 真实进程验证 `GET /api/chat/conversations/{id}/messages` 出现 SYSTEM | 无（可与 W7-1 并行） |
+| W7-6 | B-2 主线 2 走 Agent 补救 + 全链路回归 | demo 主线 2 构造校验失败样本，触发 Agent EXCEPTION 补救与重试，展示 `agent_run`/`agent_step` 证据；demo 加文件下载与快照展示；全量测试 + compose 四服务（含 MinIO）实测 | `bash mvn-local.sh test` 全绿、`bash scripts/demo.sh` 输出 DEMO OK、`docker compose up -d --build` 四容器 Up 且真实对象上传下载通过 | W7-1..W7-5 |
+
+> 排期顺序：W7-1 -> W7-2/W7-3/W7-4（可串行，均依赖 W7-1）-> W7-6；W7-5 独立可插前。W7 完成后 B-1/B-2/B-3(MinIO) 关闭，B-3(Redis)、B-4(Qdrant)、B-5、B-6 仍为未排期。
 
 ---
 
@@ -1262,4 +1280,4 @@ git ls-files | grep -E '(^|/)(\.env|.*\.log|target/|dist/)' || echo "clean"
 
 ---
 
-*文档状态：v1.5 · 依据 DESIGN.md v1.5 设计定稿 · 下发/分享设计 D1-D4 已确认，工作单并入 W6*
+*文档状态：v1.6 · 依据 DESIGN.md v1.5 设计定稿 · W1-W6 已完成 · W7 大档对象存储与验收补强已规划（未开工）*
