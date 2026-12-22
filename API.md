@@ -60,6 +60,7 @@
 | PUT | `/api/tasks/assignments/{id}/progress` | Path：`id`(assignmentId)；Body：`status`(`TODO`/`DOING`/`DONE`/`BLOCKED`)、`progress`(Integer，0-100) | 更新任务状态与进度；返回 `{"assignmentId": Long, "status": String, "progress": int}` |
 | GET | `/api/tasks/task-books/{id}/summary` | Path：`id`(bookId) | 任务书汇总：`{total, doneCount, completionRate, overdueCount, receiptSummary: {assigneeId: [receiptText...]}}` |
 | GET | `/api/tasks/task-books/{id}/weekly-report` | Path：`id`(bookId) | 导出 Markdown 周报（`Content-Type: text/markdown;charset=UTF-8`），包含周期、汇总指标与责任人/任务/状态/进度/回执表格 |
+| GET | `/api/tasks/{taskId}/snapshots/{step}` | Path：`taskId`(Long)、`step`(String，大小写敏感，如 `PARSE`/`RECONSTRUCT`/`VALIDATE`/`CLASSIFY`/`ARCHIVE`) | 读回该任务指定步骤最新不可变快照：返回 `{"taskId": Long, "step": String, "snapshotKey": String, "content": String}`，`content` 为完整快照 JSON 文本（成功步骤含 `output`，失败步骤含 `error`）；无快照记录或 `snapshot_key` 为空时抛 `IllegalArgumentException`，由全局异常处理返回 HTTP 400 `{"code": "40001", "message": "no snapshot for task {taskId} step {step}"}`（不存在对应快照不返回 404） |
 
 ## 6. 会话与通知 ChatController / WebSocket
 

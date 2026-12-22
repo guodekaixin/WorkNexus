@@ -1,12 +1,14 @@
 package com.worknexus.api.pipeline;
 
 import com.worknexus.common.TraceContext;
+import com.worknexus.infra.storage.StorageConfig;
 import com.worknexus.pipeline.ArchiveStage;
 import com.worknexus.pipeline.ClassifyStage;
 import com.worknexus.pipeline.ParseStage;
 import com.worknexus.pipeline.PipelineOrchestrator;
 import com.worknexus.pipeline.ProgressHub;
 import com.worknexus.pipeline.ReconstructStage;
+import com.worknexus.pipeline.SnapshotService;
 import com.worknexus.pipeline.ValidateStage;
 import java.util.Map;
 import org.springframework.context.annotation.Import;
@@ -32,7 +34,9 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
         ReconstructStage.class,
         ValidateStage.class,
         ClassifyStage.class,
-        ArchiveStage.class
+        ArchiveStage.class,
+        SnapshotService.class,
+        StorageConfig.class
 })
 public class PipelineController {
 

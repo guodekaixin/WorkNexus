@@ -37,6 +37,7 @@ public class PipelineOrchestrator {
     private final ArchiveStage archiveStage;
     private final ProgressHub progressHub;
     private final AgentRuntime agentRuntime;
+    private final SnapshotService snapshotService;
     private final TaskStateMachine stateMachine = new TaskStateMachine();
 
     public PipelineOrchestrator(
@@ -47,7 +48,8 @@ public class PipelineOrchestrator {
             ClassifyStage classifyStage,
             ArchiveStage archiveStage,
             ProgressHub progressHub,
-            AgentRuntime agentRuntime) {
+            AgentRuntime agentRuntime,
+            SnapshotService snapshotService) {
         this.jdbcTemplate = jdbcTemplate;
         this.parseStage = parseStage;
         this.reconstructStage = reconstructStage;
@@ -56,6 +58,7 @@ public class PipelineOrchestrator {
         this.archiveStage = archiveStage;
         this.progressHub = progressHub;
         this.agentRuntime = agentRuntime;
+        this.snapshotService = snapshotService;
     }
 
     public Long runFullPipeline(Long dataRecordId, String traceId) {
@@ -150,14 +153,37 @@ public class PipelineOrchestrator {
 
     private <T> T runStep(Long taskId, String stepName, int pct, Supplier<T> action) {
         long startNanos = System.nanoTime();
-        T result = action.get();
-        long durationMs = Math.max(0L, (System.nanoTime() - startNanos) / 1_000_000L);
-        int durationMsInt = (int) Math.min(Integer.MAX_VALUE, durationMs);
-        jdbcTemplate.update(
-                "INSERT INTO task_step (task_id, step_name, status, duration_ms, created_at) "
-                        + "VALUES (?, ?, 'SUCCESS', ?, NOW())",
-                taskId, stepName, durationMsInt);
-        progressHub.publish(taskId, stepName, pct);
-        return result;
+        try {
+            T result = action.get();
+            String snapshotKey = null;
+            try {
+                snapshotKey = snapshotService.writeStepSnapshot(taskId, stepName, result);
+            } catch (RuntimeException ignored) {
+                // 快照写入失败不能导致步骤本身失败
+            }
+            long durationMs = Math.max(0L, (System.nanoTime() - startNanos) / 1_000_000L);
+            int durationMsInt = (int) Math.min(Integer.MAX_VALUE, durationMs);
+            jdbcTemplate.update(
+                    "INSERT INTO task_step (task_id, step_name, status, duration_ms, snapshot_key, "
+                            + "created_at) VALUES (?, ?, 'SUCCESS', ?, ?, NOW())",
+                    taskId, stepName, durationMsInt, snapshotKey);
+            progressHub.publish(taskId, stepName, pct);
+            return result;
+        } catch (RuntimeException ex) {
+            long durationMs = Math.max(0L, (System.nanoTime() - startNanos) / 1_000_000L);
+            int durationMsInt = (int) Math.min(Integer.MAX_VALUE, durationMs);
+            String snapshotKey = null;
+            try {
+                snapshotKey = snapshotService.writeFailureSnapshot(
+                        taskId, stepName, ex.getMessage());
+            } catch (RuntimeException ignored) {
+                // 快照写入失败不能掩盖步骤原始异常
+            }
+            jdbcTemplate.update(
+                    "INSERT INTO task_step (task_id, step_name, status, duration_ms, snapshot_key, "
+                            + "created_at) VALUES (?, ?, 'FAILED', ?, ?, NOW())",
+                    taskId, stepName, durationMsInt, snapshotKey);
+            throw ex;
+        }
     }
 }
