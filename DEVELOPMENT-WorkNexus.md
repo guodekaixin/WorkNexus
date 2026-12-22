@@ -1178,6 +1178,16 @@ git ls-files | grep -E '(^|/)(\.env|.*\.log|target/|dist/)' || echo "clean"
 | W6-2 | 容器化 + README + 接口文档 + MCP + 演示脚本 | `docker compose up` 起四服务，四条主线可演示 |
 | W6-3 | 下发/分享：`document_distribution` 表 + 状态机 + 方向校验 + accept/reject/revoke + 通知审计 | 下发→确认→只读查看→撤销全链路测试；40303 方向校验拒绝；第 4 条主线可演示 |
 
+> **W6 状态：已完成（2026-12-22）**。六单逐单验收、逐单提交推送。
+> - W6-1 commit `5caaeda`：`TraceContext`（worknexus-common）+ `TraceIdFilter`（读/写 X-Trace-Id，finally 清理）+ `AuditService`/`MetricsService`（worknexus-pipeline）+ `AuditController`（GET /api/audit-logs、POST /api/audit-logs/cross-scope-read）+ `MetricsController`（GET /api/metrics/efficiency）；4 个流水线/导入 Controller 的 traceId 缺省回落 `TraceContext.current()`。验收：GovernanceIntegrationTest 4 例。
+> - W6-3A commit `10873c0`：Flyway `V3__document_acl.sql` 补 `document_acl` 表（设计 4.3 引用但 37 表 DDL 缺失；表数断言同步 37 -> 38），`AclService`（grant/revoke/hasExplicitGrant/isExpired）、`DirectionChecker`（部门树 + 角色树严格祖先判定）、`ForbiddenException` + `GlobalExceptionHandler`（40303 -> 403）、`ShareController`（POST /api/documents/{id}/share 写 SHARE_GRANT 审计）、`SourceType.DISTRIBUTED_COPY`。验收：AclDirectionIntegrationTest 3 例。
+> - W6-3B commit `cbbfc22`：`DistributionService`（PENDING -> ACCEPTED/REJECTED、ACCEPTED -> REVOKED；accept 授予 READ_ONLY ACL、withCopy 复制 document + 最新 data_record 为 DISTRIBUTED_COPY；revoke 回收 ACL 并把副本 document.status 置 REVOKED；方向拒绝写 DISTRIBUTE_DIRECTION_DENIED 审计后再抛 40303；非法迁移写 DISTRIBUTE_ILLEGAL_TRANSITION 审计；view 无显式授权抛 40302）+ `DistributionController`（distribute/accept/reject/revoke/mine/view）。验收：DistributionIntegrationTest 4 例。
+> - W6-2A commit `c114db8`：`worknexus-api/pom.xml` 加 `spring-boot-maven-plugin`（fat jar 约 25MB）、根 `Dockerfile`（eclipse-temurin:25-jre，拷贝预构建 jar）、`.dockerignore`、`docker-compose.yml`（app/mysql/redis/minio 四服务 + mysql-data/minio-data 具名卷 + mysql healthcheck；minio 用 pgsty/minio:latest，因官方 minio/minio 在 Docker Hub 已下架）、`.env.example`（全占位）；`.gitignore` 放行 README.md / API.md。实测：`docker compose up -d --build` 四容器全部 Up，新库自动跑 V1/V2/V3 迁移，`GET :8081/api/metrics/efficiency` 返回 200。
+> - W6-2B commit `9858c1f`：`McpController`（POST /mcp，JSON-RPC 2.0：initialize / notifications/initialized / tools/list / tools/call，三工具 submit_import、query_documents、create_task_draft；未知 method 返回 -32601）。验收：McpIntegrationTest 6 例。
+> - W6-2C commit `1ecc8ef`：`README.md`、`API.md`、`scripts/demo.sh` + `scripts/demo-fixture.sql`（幂等演示数据 dept 1-3 / role CEO-VP-STAFF / user 101-104 / workspace 1 / category 1）。实测：起 fat jar（:18090）跑 `BASE_URL=http://localhost:18090 bash scripts/demo.sh` 四条主线全过并输出 DEMO OK（导入-流水线-归档、classify-smart needHuman=true -> 人工改判写 eval_dataset、任务模板-任务书-发布-回执-周报、下发-确认-只读查看 200-撤销后 403 40302-反向下发 403 40303-审计四行），收尾 MCP tools/list 三工具与看板 200。
+> - 全量回归：`bash mvn-local.sh test` 全模块通过（117 domain + 52 api = 169 用例），BUILD SUCCESS。
+> - 已知未串联项（保留说明）：设计 10.2 的三类状态变更自动写 SYSTEM 会话消息仍未接入业务路径，通知只落 notification 表；演示主线 2 用 classify-smart 的 needHuman -> 人工改判路径展示，未走 Agent 自动补救子分支。
+
 ### 演示主线清单（四条）
 
 1. **导入 → 无损重构 → 归档**：展示结构化重构 + 保真度。
