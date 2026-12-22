@@ -1140,7 +1140,8 @@ git ls-files | grep -E '(^|/)(\.env|.*\.log|target/|dist/)' || echo "clean"
 > - W3-2 commit `9a5b1ab`：真实 VALIDATE（CoverageCalculator 覆盖率阈值 LOSSLESS_THRESHOLD=0.8 + FormatValidator 枚举/JSON 类型），ValidateResult 保留旧签名兼容 W2；PipelineOrchestrator 校验失败以 EXCEPTION 触发 Agent 重跑，最多 2 次，仍失败转 MANUAL_REVIEW 并写 review_queue(reason=AGENT_FAIL)。验收：ValidateIntegrationTest 2 例（有损样例重试并转人工 / 合法样例仍 DONE）。
 > - W3-3 commit `2813e41`：SmartClassifyService 三级策略（规则命中 RULE -> LLM 兜底 MODEL -> 人工确认写 review_queue CLASSIFY_UNCERTAIN），basis_ref 记录可解释理由；ModelGateway 增 classify 方法由 StubModelGateway 离线实现（doc_type 关键词 -> category.name）；POST /api/pipeline/classify-smart。验收：SmartClassifyIntegrationTest 3 例（规则/LLM/人工三路径）。
 > - 全量回归：`bash mvn-local.sh -pl worknexus-api -am test` = 117(domain) + 17(api) 用例全过，BUILD SUCCESS。
-> - 技术说明：本机无 LLM 凭据且不联网，ModelGateway 为确定性离线桩，接口签名预留以后接真实模型（DeepSeek/Qwen/vLLM）；未引入任何密钥或网络调用。agent trace 只写 agent_run/agent_step，task_step 仍保持 W2 的 5 条不变。凭据仍走 gitignored `.env`。
+> - 技术说明：W3 交付时 ModelGateway 为确定性离线桩，接口签名预留以后接真实模型；agent trace 只写 agent_run/agent_step，task_step 保持 W2 的 5 条。凭据走 gitignored `.env`。
+> - 后续更新（2026-12-22，commit `2d95e3f`）：已接入真实 DeepSeek（OpenAI 兼容 /chat/completions），新增 HttpModelGateway + ModelGatewayConfig，provider 默认 stub、设 LLM_PROVIDER=http 切真模型；key/base-url 只在 gitignored `.env`，代码只写占位符。端到端实测分类返回 basisType=MODEL、confidence=0.95。全量回归 135 用例（117 domain + 18 api）通过。
 
 ### W4 — 复核回流 + 评测
 
@@ -1148,6 +1149,12 @@ git ls-files | grep -E '(^|/)(\.env|.*\.log|target/|dist/)' || echo "clean"
 |---|---|---|
 | W4-1 | 复核台 + 人工改判回流（评测集/规则库/经验库） | 改判后 eval_dataset 新增样本 |
 | W4-2 | 保真度计算 + 评测跑批 + 回归门禁 | 评测报告出真实保真度数字，回归阻断生效 |
+
+> **W4 状态：已完成（2026-12-22）**。两单逐单验收、逐单提交推送。
+> - W4-1 commit `5c50ab2`：ReviewService（@Transactional 改判回流：review_queue -> HANDLED、data_record.category_id 回写、eval_dataset 新增 source=人工复核回流 样本、experience_case upsert、可选 rule_expr 更新）+ ReviewController（GET /api/reviews、POST /api/reviews/{id}/submit、POST /api/reviews/{id}/approve-agent）。验收：ReviewIntegrationTest 3 例（改判回流/非法 JSON 无副作用/approve-agent 不写评测集）。
+> - W4-2 commit `77f3395`：worknexus-eval 终于落地实现（FidelityCalculator 保真度=gold infoPoints 被 sourceMapping 覆盖比例、EvalService 六指标跑批+回归门禁 TOLERANCE=0.02+@Transactional 回滚、EvalRunException）+ EvalController（POST /api/eval/runs，回归阻断返回 409）。评测默认纯计算，不调用任何 LLM/外网。验收：EvalIntegrationTest 3 例（保真度/分类准确率 1.0 / 回归阻断且 eval_run 不增 / holdoutOnly 只跑保留集）。
+> - 全量回归：`bash mvn-local.sh test` 全模块通过（117 domain + 24 api = 141 用例），BUILD SUCCESS。
+> - 端到端补验：起应用 provider=stub，GET /api/reviews 返回 200；POST /api/reviews/{id}/submit 返回 evalDatasetId、eval_dataset 行数 +1、review 状态 HANDLED；POST /api/eval/runs 在无样本且存在高基线时返回 409 回归阻断。评测指标口径：gold 标注信息点覆盖率，非 F1。
 
 ### W5 — 任务协同 + 会话
 
