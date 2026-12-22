@@ -2,6 +2,8 @@
 *.docx
 
 !DEVELOPMENT-WorkNexus.md
+!README.md
+!API.md
 
 # 本地凭据与构建产物，不进仓库
 .env
