@@ -26,4 +26,19 @@ public interface ModelGateway {
      * @return thought（工具名 + 入参 JSON）
      */
     Thought think(String context);
+
+    /**
+     * 智能分类兜底：规则未命中时由模型给出候选类目。
+     *
+     * @param prompt  分类上下文（文档文本、doc_type 等）
+     * @param docType 文档类型
+     * @return 分类结果；无把握时 categoryId=null、confidence=0
+     */
+    ClassifyResult classify(String prompt, String docType);
+
+    /**
+     * 分类结果：categoryId、置信度与可解释理由（命中关键词等）。
+     */
+    record ClassifyResult(Long categoryId, double confidence, String reason) {
+    }
 }

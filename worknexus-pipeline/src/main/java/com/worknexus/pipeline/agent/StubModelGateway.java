@@ -3,18 +3,23 @@ package com.worknexus.pipeline.agent;
 import com.worknexus.domain.agent.AgentPlan;
 import com.worknexus.domain.agent.Thought;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 /**
- * 离线确定性模型网关桩：不联网、不依赖任何密钥，按固定工具顺序轮换生成 plan/thought。
+ * 离线确定性模型网关桩：不联网、不依赖任何密钥，按固定工具顺序轮换生成 plan/thought；
+ * 分类兜底按 docType 关键词在 category.name 中做包含匹配，命中置信度固定 0.75。
  */
 @Component
 public class StubModelGateway implements ModelGateway {
 
     public static final int DEFAULT_MAX_STEPS = 8;
+    public static final double CLASSIFY_CONFIDENCE = 0.75;
 
     private static final List<String> DEFAULT_ROTATION = List.of(
             "parse_strategy", "ocr_region", "segment_document", "assemble_structure",
@@ -24,6 +29,12 @@ public class StubModelGateway implements ModelGateway {
             "escalate_to_human", "create_task_draft");
 
     private static final Pattern STEP_PATTERN = Pattern.compile("step=(\\d+)");
+
+    private final JdbcTemplate jdbcTemplate;
+
+    public StubModelGateway(JdbcTemplate jdbcTemplate) {
+        this.jdbcTemplate = jdbcTemplate;
+    }
 
     @Override
     public AgentPlan plan(String prompt, List<String> toolDescriptors) {
@@ -60,6 +71,39 @@ public class StubModelGateway implements ModelGateway {
             }
         }
         return names.isEmpty() ? DEFAULT_ROTATION : List.copyOf(names);
+    }
+
+    @Override
+    public ClassifyResult classify(String prompt, String docType) {
+        if (docType == null || docType.isBlank()) {
+            return new ClassifyResult(null, 0.0, null);
+        }
+        for (String keyword : keywords(docType)) {
+            List<CategoryRow> rows = jdbcTemplate.query(
+                    "SELECT id, name FROM category WHERE name LIKE CONCAT('%', ?, '%') "
+                            + "ORDER BY sort ASC, id ASC",
+                    (rs, rowNum) -> new CategoryRow(rs.getLong("id"), rs.getString("name")),
+                    keyword);
+            if (!rows.isEmpty()) {
+                CategoryRow row = rows.get(0);
+                String reason = "keyword=" + keyword + ",category=" + row.name();
+                return new ClassifyResult(row.id(), CLASSIFY_CONFIDENCE, reason);
+            }
+        }
+        return new ClassifyResult(null, 0.0, null);
+    }
+
+    private List<String> keywords(String docType) {
+        String trimmed = docType.trim();
+        Set<String> candidates = new LinkedHashSet<>();
+        candidates.add(trimmed);
+        if (trimmed.length() > 1 && trimmed.endsWith("表")) {
+            candidates.add(trimmed.substring(0, trimmed.length() - 1));
+        }
+        return List.copyOf(candidates);
+    }
+
+    private record CategoryRow(Long id, String name) {
     }
 
     private int parseStep(String context) {
