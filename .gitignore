@@ -2,3 +2,9 @@
 *.docx
 
 !DEVELOPMENT-WorkNexus.md
+
+# 本地凭据与构建产物，不进仓库
+.env
+target/
+*.log
+docs/

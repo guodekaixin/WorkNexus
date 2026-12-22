@@ -1,0 +1,12 @@
+spring:
+  config:
+    # .env 中 DB_URL 含 &，mvn-local.sh 直接 source 时该行不会生效，这里以 properties 方式兜底加载
+    import:
+      - optional:file:.env[.properties]
+      - optional:file:../.env[.properties]
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}
+  flyway:
+    enabled: true
