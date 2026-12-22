@@ -1213,7 +1213,7 @@ git ls-files | grep -E '(^|/)(\.env|.*\.log|target/|dist/)' || echo "clean"
 | B-2 | 演示主线 2 的 Agent 自动补救子分支 | **W7-6 已完成（提交 `e19f250`）**：demo 主线 2B 用非法 doc_type 触发 EXCEPTION 补救并打印 agent_run/agent_step 证据 | 已关闭 |
 | B-3 | Redis / MinIO 实际接入 | MinIO **W7-1..W7-4 已完成**（对象存储 + 上传/下载/导入/快照/附件）；**用户决定 Redis 不做** | MinIO 已关闭，Redis 不再排期 |
 | B-4 | Qdrant 相似检索 / 经验库向量检索 | **W8-2 已完成（提交 `f448f42`）**：本地 BGE-small-zh 512 维向量化，`SearchSimilarDocsTool` 接入真实召回，10 条中文样本 recall@3=1.0 | 已关闭 |
-| B-5 | 20 并发导入压测与 P95 / Prometheus 指标暴露 | 未做；看板 P95 目前读 `process_task` 自己算 | **已排 W8-3**；Redis 已排除 |
+| B-5 | 20 并发导入压测与 P95 / Prometheus 指标暴露 | **W8-3 已完成（提交 `359b79e`）**：`/actuator/prometheus` 200，`scripts/loadtest.sh` 20 并发实测 P95=33.022ms、错误率 0% | 已关闭 |
 | B-6 | `document_distribution.acl_id` 指向的分享记录仅在 accept 时生成，未做 share 到期定时回收任务 | **W8-1 已完成（提交 `88755e4`）**：`AclExpiryService` 定时/手动回收，`ACL_EXPIRE` 审计落库 | 已关闭 |
 
 ### W7 - 对象存储（大档）+ 验收补强（全部完成）
@@ -1241,7 +1241,7 @@ git ls-files | grep -E '(^|/)(\.env|.*\.log|target/|dist/)' || echo "clean"
 > **W7-5 已完成（2026-12-22，commit `2e4a815`）**：B-1 补收：`SystemMessageService` 对重构完成（PipelineOrchestrator DONE）、任务发布（TaskService.publishBook）、复核结果（ReviewService.submit/approveAgent）自动写 SYSTEM 消息到 TASK/REVIEW 绑定会话，按业务 assignee/uploader 补会话成员，失败只记日志不阻断主链路，`API.md` 同步。PM 验收：`bash mvn-local.sh test` 188 用例全绿（117 domain + 71 api，含 SystemMessageIntegrationTest 4 例）；起 fat jar 跑 demo `DEMO OK`，HTTP 实测 `POST /api/chat/conversations` 加入 TASK/251 会话后 `GET messages` 返回 SYSTEM「任务发布：任务书 251 已发布给 1 人」。
 > **W7-6 已完成（2026-12-22，commit `e19f250`）**：B-2 补收与收官：`scripts/demo.sh` 主线 2B 导入非法数字 doc_type，实测 `agent_run.trigger_reason=EXCEPTION`、`agent_step=2`、任务转 MANUAL_REVIEW，并打印 `VALIDATE` 快照；主线 1 增加预签名 URL 真实下载 + `cmp` 字节一致断言与 `RECONSTRUCT` 快照展示；`FileController` 补 stub 内存对象下载端点；`docker-compose.yml` 的 app 默认接 compose MinIO；`AgentRemediationIntegrationTest` 与 `StorageIntegrationTest` 新用例。PM 验收：`bash mvn-local.sh test` 190 用例全绿（117 domain + 73 api）；`bash -n scripts/demo.sh` 通过；起 fat jar 跑 `BASE_URL=http://localhost:18090 bash scripts/demo.sh` 输出 `DEMO OK` 且含「下载字节一致 sizeBytes=36」「trigger_reason=EXCEPTION, agent_step=2」「RECONSTRUCT/VALIDATE snapshotKey」；compose app/mysql/minio 三服务 Up（宿主 6380 被其他项目的 redis 占用，等效起 `worknexus-redis-alt` 于 6381 并 Up），另起 fat jar `STORAGE_PROVIDER=minio` 连 compose MinIO 实测上传 28B 文本 -> 预签名 URL -> 下载字节一致；容器与进程均已清理。至此 W7 六单全部完成，B-1/B-2 与 MinIO(B-3) 关闭，Redis/Qdrant/压测/ACL 回收仍未排期。
 
-### W8 - 运维增强与检索增强（规划中）
+### W8 - 运维增强与检索增强（全部完成）
 
 > 用户决策（2026-12-22）：Redis 不做；ACL 定时回收要做（W8-1）；Qdrant 与压测/Prometheus 均要做（W8-2/W8-3），embedding 用本地开源中文模型 BGE-small-zh（512 维，Apache-2.0，权重随 Maven 依赖下载到本机 .m2），运行时不联外网；默认 stub provider 保证离线测试全绿。
 >
@@ -1251,10 +1251,11 @@ git ls-files | grep -E '(^|/)(\.env|.*\.log|target/|dist/)' || echo "clean"
 |---|---|---|---|
 | W8-1 | B-6 ACL 到期定时回收 | `AclExpiryService` 批量把到期 `document_acl` 从 ACTIVE 转 EXPIRED 并写 `ACL_EXPIRE` 审计；`@EnableScheduling` 定时扫描 + `POST /api/documents/acl/expire` 手动触发；查询时判过期保留双保险 | **已完成（commit `88755e4`）** |
 | W8-2 | Qdrant 相似检索（已完成） | `EmbeddingService` 封装本地中文 BGE-small-zh（512 维，langchain4j 依赖，权重随 Maven 下载）；`VectorStoreService` 走 Qdrant REST（stub/qdrant 双 provider）；`SearchSimilarDocsTool` 替换 0 匹配桩；复核经验案例与归档文档向量化；compose 加 qdrant 服务；10 条标注样本 recall@3 >= 0.6 | **已完成（commit `f448f42`）** |
-| W8-3 | 压测与 Prometheus（已排期） | actuator + micrometer-registry-prometheus 暴露 `/actuator/prometheus`；`scripts/loadtest.sh` 20 并发导入压测，输出 P50/P95/P99、错误率、吞吐 JSON；业务看板 `/api/metrics/efficiency` 保留 | **已建工作单 `docs/W8-3-TASK.md`，待开工** |
+| W8-3 | 压测与 Prometheus（已完成） | actuator + micrometer-registry-prometheus 暴露 `/actuator/prometheus`；`scripts/loadtest.sh` 20 并发导入压测，输出 P50/P95/P99、错误率、吞吐 JSON；业务看板 `/api/metrics/efficiency` 保留 | **已完成（commit `359b79e`）** |
 
 > **W8-1 已完成（2026-12-22，commit `88755e4`）**：`AclExpiryService` 批量把到期 ACTIVE 授权转 EXPIRED 并逐条写 `ACL_EXPIRE` 审计，`@EnableScheduling` 默认 60 秒扫描，`POST /api/documents/acl/expire` 手动触发；查询时判过期保留双保险。PM 验收：`bash mvn-local.sh test` 191 用例全绿（117 domain + 74 api，含 AclExpiryIntegrationTest 4 例）；起 fat jar 跑 `bash scripts/demo.sh` 输出 `DEMO OK`，新增 ACL 段实测 `expiredCount=1` 且到期回收后 `GET /api/documents/{id}/view?userId=104` 返回 403/40302；进程已清理。委派过程中生成的临时 `DemoRunnerTempTest.java` 已由 PM 删除，未入仓。
 > **W8-2 已完成（2026-12-22，commit `f448f42`）**：`EmbeddingService` 封装本地中文 BGE-small-zh（512 维，Maven 权重随依赖下载）与 `VectorStoreService`（Qdrant REST、stub/qdrant 双 provider、失败降级）；`SearchSimilarDocsTool` 接入真实召回，`ReviewService.submit`/`ArchiveStage` 分别索引经验案例与文档文本；compose 加 qdrant 服务，README/API 与评测脚本同步。PM 验收：`bash mvn-local.sh test` 194 用例全绿（117 domain + 77 api，含 VectorSearchIntegrationTest 3 例），离线 `-o` 重跑通过；起 compose qdrant + fat jar（`VECTOR_PROVIDER=qdrant`）跑 demo `DEMO OK`，集合 `worknexus` 为 512 维 Cosine 且写入点位；`bash scripts/vector-eval.sh` 对 10 条中文样本 `recall@3=1.0000 (10/10) PASS`。实测首次评测因 Qdrant v1.20 查询 API 需 `query` 而非 `vector` 键返回 400，已由 Claude Code 修复后复测通过；fat jar 实测约 211MB（较之前约 +162MB，含 ONNX/tokenizer 传递依赖），README 已按实测修正。进程与容器已清理。
+> **W8-3 已完成（2026-12-22，commit `359b79e`）**：api 引入 actuator + micrometer-registry-prometheus，`GET /actuator/prometheus` 暴露 JVM/HTTP 指标（带 `application=worknexus` 标签），原业务看板 `/api/metrics/efficiency` 保留；新增 `scripts/loadtest.sh` 支持并发/轮次/可选 P95 门槛，结果 JSON 只写临时目录。PM 验收：`bash mvn-local.sh test` 195 用例全绿（117 domain + 78 api，含 PrometheusIntegrationTest），`bash -n scripts/loadtest.sh` 通过；起 fat jar 实测 `/actuator/prometheus` HTTP 200 且含 `http_server_requests_seconds_bucket`；`BASE_URL=http://localhost:18090 CONCURRENCY=20 ROUNDS=100 bash scripts/loadtest.sh` 实测 100/100 成功、错误率 0%、P50=18.383ms、P95=33.022ms、P99=124.823ms、吞吐 10.188req/s；另以 `MAX_P95_MS=1` 验证门槛失败退出 1。进程已清理。至此 W8 三单全部完成，B-1..B-6 全部关闭（Redis 按用户决定不做）。
 
 ---
 
