@@ -15,6 +15,11 @@ spring:
       max-file-size: 200MB
       max-request-size: 200MB
 
+acl:
+  expiry:
+    scan-ms: 60000
+    enabled: true
+
 worknexus:
   model:
     provider: ${LLM_PROVIDER:stub}

@@ -1,6 +1,7 @@
 package com.worknexus.api.distribution;
 
 import com.worknexus.common.TraceContext;
+import com.worknexus.pipeline.distribution.AclExpiryService;
 import com.worknexus.pipeline.distribution.AclService;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -19,17 +20,22 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequestMapping("/api/documents")
-@Import({AclService.class})
+@Import({AclService.class, AclExpiryService.class})
 public class ShareController {
 
     private static final DateTimeFormatter EXPIRES_AT_FORMATTER =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final AclService aclService;
+    private final AclExpiryService aclExpiryService;
     private final JdbcTemplate jdbcTemplate;
 
-    public ShareController(AclService aclService, JdbcTemplate jdbcTemplate) {
+    public ShareController(
+            AclService aclService,
+            AclExpiryService aclExpiryService,
+            JdbcTemplate jdbcTemplate) {
         this.aclService = aclService;
+        this.aclExpiryService = aclExpiryService;
         this.jdbcTemplate = jdbcTemplate;
     }
 
@@ -51,6 +57,11 @@ public class ShareController {
                 documentId,
                 TraceContext.current());
         return Map.of("aclId", aclId);
+    }
+
+    @PostMapping("/acl/expire")
+    public Map<String, Object> expireAcl() {
+        return Map.of("expiredCount", aclExpiryService.expireDueGrants());
     }
 
     private static LocalDateTime parseExpiresAt(String expiresAt) {

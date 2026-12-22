@@ -90,7 +90,7 @@ compose 启动四个服务：
 2. **低置信 -> 人工确认**：导入未知类型文档 -> `POST /api/pipeline/classify-smart` 触发 `needHuman` -> 查询待复核队列 -> 提交人工改判并回流评测集。
    - 主线 2B 展示 Agent EXCEPTION 补救 + agent_run/agent_step 证据：导入非法 `doc_type` 样本触发校验失败与 Agent 重试，并读回 `VALIDATE` 快照。
 3. **任务书 -> 分发 -> 回执**：创建模板与任务书 -> 发布（按人）-> 提交回执 -> 更新进度 -> 查看汇总与周报。
-4. **下发 -> 确认 -> 只读查看 -> 撤销**：下发并生成副本 -> 接收 -> 只读查看（200）-> 撤销 -> 再查看（403）-> 反向下发（403 + 40303）-> 审计日志。
+4. **下发 -> 确认 -> 只读查看 -> 撤销**：下发并生成副本 -> 接收 -> 只读查看（200）-> 撤销 -> 再查看（403）-> 反向下发（403 + 40303）-> 到期分享回收（`POST /api/documents/acl/expire` 打印 `expiredCount`，回收后查看 403）-> 审计日志。
 
 运行方式：
 
@@ -109,6 +109,10 @@ DB_CONTAINER=my-mysql DB_PASSWORD='***' bash scripts/demo.sh
 - 脚本会先执行 `scripts/demo-fixture.sql` 幂等插入演示数据（不删除已有数据）；设置 `DEMO_SKIP_FIXTURE=1` 可跳过。
 - 脚本依赖 `curl`、`python`（或 `python3`）与 `docker exec` 访问 MySQL。
 - 每条主线打印请求与结果摘要；HTTP 状态不符合预期时会打印响应体并以非零状态退出。
+
+### ACL 到期定时回收
+
+应用启用 `@EnableScheduling`，由 `AclExpiryService` 按 `acl.expiry.scan-ms`（默认 `60000` 毫秒，`acl.expiry.enabled` 默认 `true`）扫描 `document_acl`：把 `status='ACTIVE'` 且 `expires_at <= NOW()` 的记录批量置为 `EXPIRED` 并写 `revoked_at`，同时为每条记录写 `action='ACL_EXPIRE'` 审计。也可调用 `POST /api/documents/acl/expire` 手动触发，返回 `{"expiredCount": n}`；`GET /api/documents/{id}/view` 的查询时判过期仍保留为双保险。
 
 ## MCP `/mcp` 调用示例
 

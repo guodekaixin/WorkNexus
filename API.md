@@ -102,6 +102,9 @@ SYSTEM 消息会话标题为 `SYSTEM-{type}-{refId}`，写入失败只记录告�
 | POST | `/api/distributions/{id}/revoke` | Path：`id`；Body：`userId`(Long，必须为下发人 `sourceOwnerId`) | 撤销已接收的下发：ACCEPTED -> REVOKED，撤销 ACL，副本文档状态置 `REVOKED`，通知接收人；返回 `{"ok": true}` |
 | GET | `/api/distributions/mine` | Query：`userId`(Long，必填)、`box`(String，可空；`sent` 查我发出的，其余查我收到的) | 我的下发列表：`[{id, documentId, sourceOwnerId, targetUserId, direction, withCopy, copyDocumentId, aclId, status, createdAt}]` |
 | GET | `/api/documents/{id}/view` | Path：`id`(documentId)；Query：`userId`(Long，必填) | 只读查看：校验 `document_acl` 中存在未过期 ACTIVE 授权，否则 403/40302；返回文档信息与最新数据记录：`{id, title, docType, status, categoryId, workspaceId, dataRecordId, payload, confidence}` |
+| POST | `/api/documents/acl/expire` | 无 | 手动触发 ACL 到期回收：把 `document_acl` 中 `status='ACTIVE'` 且 `expires_at <= NOW()` 的行批量置为 `EXPIRED`（记录 `revoked_at`），逐条写 `action='ACL_EXPIRE'` 审计；返回 `{"expiredCount": n}` |
+
+说明：应用启用定时任务（`@EnableScheduling`），按 `acl.expiry.scan-ms`（默认 `60000` 毫秒）周期调用同一到期回收逻辑；`acl.expiry.enabled`（默认 `true`）可关闭定时扫描。`GET /api/documents/{id}/view` 中的 `hasExplicitGrant` 查询时判过期保留为双保险。
 
 ## 8. 审计 AuditController
 

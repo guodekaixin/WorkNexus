@@ -377,6 +377,22 @@ api GET "/api/audit-logs?targetType=DOCUMENT&targetId=$DOCUMENT_ID&limit=10" "" 
 echo "   审计日志: $LAST_BODY"
 
 echo
+echo "===== ACL 到期回收 ====="
+# 授予一条 expiresAt 为过去时间的只读 ACL（104 未接收过该文档下发）
+PAST_EXPIRES_AT="$("$PYTHON_BIN" -c 'import datetime
+print((datetime.datetime.now() - datetime.timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S"))')"
+api POST "/api/documents/$DOCUMENT_ID/share" \
+  "{\"targetUserId\":104,\"grantedBy\":101,\"expiresAt\":\"$PAST_EXPIRES_AT\"}" 200
+echo "   过期分享 aclId=$(printf '%s' "$LAST_BODY" | json_get "d['aclId']"), expiresAt=$PAST_EXPIRES_AT"
+
+api POST /api/documents/acl/expire '{}' 200
+EXPIRED_COUNT="$(printf '%s' "$LAST_BODY" | json_get "d['expiredCount']")"
+echo "   ACL 到期回收 expiredCount=$EXPIRED_COUNT"
+
+api GET "/api/documents/$DOCUMENT_ID/view?userId=104" "" 403
+echo "   到期回收后查看(104) HTTP 403（符合预期）: $LAST_BODY"
+
+echo
 echo "===== 收尾：MCP 与提效看板 ====="
 api POST /mcp '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' 200
 TOOL_NAMES="$(printf '%s' "$LAST_BODY" | json_get "', '.join(t['name'] for t in d['result']['tools'])")"
