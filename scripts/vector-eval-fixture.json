@@ -1,0 +1,72 @@
+[
+  {
+    "id": "eval-01",
+    "doc_type": "周报表",
+    "failure_pattern": "AMOUNT_MISMATCH",
+    "expected_similar_type": "周报金额类",
+    "text": "周报表 金额合计校验不一致：本周销售汇总金额与明细金额对不上，AMOUNT_MISMATCH"
+  },
+  {
+    "id": "eval-02",
+    "doc_type": "周报表",
+    "failure_pattern": "AMOUNT_MISMATCH",
+    "expected_similar_type": "周报金额类",
+    "text": "周报表 销售金额合计与明细金额不一致：金额汇总校验失败，需要人工核对 AMOUNT_MISMATCH"
+  },
+  {
+    "id": "eval-03",
+    "doc_type": "采购合同",
+    "failure_pattern": "PARTY_MISSING",
+    "expected_similar_type": "合同主体类",
+    "text": "采购合同 主体信息缺失：合同甲方乙方名称未填写，无法识别签约双方 PARTY_MISSING"
+  },
+  {
+    "id": "eval-04",
+    "doc_type": "采购合同",
+    "failure_pattern": "PARTY_MISSING",
+    "expected_similar_type": "合同主体类",
+    "text": "采购合同 甲方乙方签约主体字段缺失：合同当事人名称解析不到 PARTY_MISSING"
+  },
+  {
+    "id": "eval-05",
+    "doc_type": "增值税发票",
+    "failure_pattern": "TAX_ID_INVALID",
+    "expected_similar_type": "发票税号类",
+    "text": "增值税发票 税号格式非法：纳税人识别号长度不对，发票税号校验失败 TAX_ID_INVALID"
+  },
+  {
+    "id": "eval-06",
+    "doc_type": "增值税发票",
+    "failure_pattern": "TAX_ID_INVALID",
+    "expected_similar_type": "发票税号类",
+    "text": "增值税发票 纳税人识别号格式错误：税号包含非法字符，无法通过发票校验 TAX_ID_INVALID"
+  },
+  {
+    "id": "eval-07",
+    "doc_type": "费用报销单",
+    "failure_pattern": "RECEIPT_MISSING",
+    "expected_similar_type": "报销凭证类",
+    "text": "费用报销单 原始凭证缺失：发票收据附件未上传，报销材料不完整 RECEIPT_MISSING"
+  },
+  {
+    "id": "eval-08",
+    "doc_type": "差旅报销单",
+    "failure_pattern": "RECEIPT_MISSING",
+    "expected_similar_type": "报销凭证类",
+    "text": "差旅报销单 缺少发票原始凭证附件：收据未上传，无法完成报销审核 RECEIPT_MISSING"
+  },
+  {
+    "id": "eval-09",
+    "doc_type": "项目验收报告",
+    "failure_pattern": "SIGNATURE_MISSING",
+    "expected_similar_type": "验收签章类",
+    "text": "项目验收报告 签字盖章缺失：验收人签名未填写，签章页为空 SIGNATURE_MISSING"
+  },
+  {
+    "id": "eval-10",
+    "doc_type": "设备验收单",
+    "failure_pattern": "SIGNATURE_MISSING",
+    "expected_similar_type": "验收签章类",
+    "text": "设备验收单 签字盖章不完整：验收签字栏为空，缺少验收人签名 SIGNATURE_MISSING"
+  }
+]

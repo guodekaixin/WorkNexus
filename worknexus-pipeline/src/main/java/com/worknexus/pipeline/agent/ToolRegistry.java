@@ -1,5 +1,6 @@
 package com.worknexus.pipeline.agent;
 
+import com.worknexus.infra.vector.VectorStoreService;
 import com.worknexus.pipeline.agent.tool.ApplyPatchTool;
 import com.worknexus.pipeline.agent.tool.AssembleStructureTool;
 import com.worknexus.pipeline.agent.tool.CreateTaskDraftTool;
@@ -23,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -32,6 +34,9 @@ import org.springframework.stereotype.Component;
 public class ToolRegistry {
 
     private final Map<String, AgentTool> tools = new LinkedHashMap<>();
+
+    @Autowired(required = false)
+    private VectorStoreService vectorStoreService;
 
     @PostConstruct
     public void init() {
@@ -43,7 +48,7 @@ public class ToolRegistry {
         register(new ValidateLosslessTool());
         // 例外补救 5 个
         register(new RefetchOrReparseTool());
-        register(new SearchSimilarDocsTool());
+        register(new SearchSimilarDocsTool(vectorStoreService));
         register(new QueryCategoryTreeTool());
         register(new QueryDbSnapshotTool());
         register(new ApplyPatchTool());

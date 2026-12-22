@@ -29,6 +29,7 @@ worknexus-api ──> worknexus-eval ──> worknexus-pipeline ──> worknexu
 - Spring `JdbcTemplate`
 - Spring WebSocket（`/ws/notify`）
 - MCP Server（JSON-RPC 2.0 子集，`POST /mcp`）
+- 向量检索：Qdrant v1.20.2 + 本地 BGE-small-zh（512 维）
 - Maven 多模块构建
 
 ## 快速开始
@@ -55,7 +56,7 @@ cd worknexus-api && bash ../mvn-local.sh spring-boot:run
 docker compose up -d --build
 ```
 
-compose 启动四个服务：
+compose 启动五个服务：
 
 | 服务 | 端口映射 |
 | --- | --- |
@@ -63,8 +64,9 @@ compose 启动四个服务：
 | `mysql` | `3308:3306` |
 | `redis` | `6380:6379` |
 | `minio` | `9000:9000`、`9001:9001` |
+| `qdrant` | `6333:6333`、`6334:6334` |
 
-注意：compose 需要 `.env` 中的 `MYSQL_ROOT_PASSWORD`（缺失会直接报错退出）；`app` 会使用它作为数据库口令。容器内应用地址为 `http://localhost:8081`。`app:8081` 默认使用 compose 内的 MinIO 对象存储。
+注意：compose 需要 `.env` 中的 `MYSQL_ROOT_PASSWORD`（缺失会直接报错退出）；`app` 会使用它作为数据库口令。容器内应用地址为 `http://localhost:8081`。`app:8081` 默认使用 compose 内的 MinIO 对象存储。`VECTOR_PROVIDER` 默认 `stub`，现有 compose 演示不依赖 Qdrant；需要向量检索时设置 `VECTOR_PROVIDER=qdrant`。
 
 ## 环境变量
 
@@ -81,6 +83,8 @@ compose 启动四个服务：
 | `LLM_MODEL_SMALL` | 小模型名称 | |
 | `MINIO_ROOT_USER` | MinIO 用户名 | |
 | `MINIO_ROOT_PASSWORD` | MinIO 口令 | |
+| `VECTOR_PROVIDER` | 向量服务实现：`stub`（离线默认）或 `qdrant` | |
+| `QDRANT_URL` | Qdrant REST 地址（compose 内为 `http://qdrant:6333`，本机默认 `http://localhost:6333`） | |
 
 ## 四条演示主线
 
@@ -113,6 +117,13 @@ DB_CONTAINER=my-mysql DB_PASSWORD='***' bash scripts/demo.sh
 ### ACL 到期定时回收
 
 应用启用 `@EnableScheduling`，由 `AclExpiryService` 按 `acl.expiry.scan-ms`（默认 `60000` 毫秒，`acl.expiry.enabled` 默认 `true`）扫描 `document_acl`：把 `status='ACTIVE'` 且 `expires_at <= NOW()` 的记录批量置为 `EXPIRED` 并写 `revoked_at`，同时为每条记录写 `action='ACL_EXPIRE'` 审计。也可调用 `POST /api/documents/acl/expire` 手动触发，返回 `{"expiredCount": n}`；`GET /api/documents/{id}/view` 的查询时判过期仍保留为双保险。
+
+### 向量检索与经验库（W8-2）
+
+- **Embedding 模型**：`BAAI/bge-small-zh-v1.5`（中文优化，512 维，向量由模型默认输出归一化），以 `dev.langchain4j:langchain4j-embeddings-bge-small-zh:1.9.0-beta16` 形式从 Maven Central 下载到本机 `~/.m2`（jar 约 56MB，内含 ONNX 权重与 tokenizer），许可证 **Apache-2.0**；运行时从 classpath 加载模型，不访问外网（本机 Hugging Face 直连不可用，因此不走在线下载）。
+- **产物体积**：该依赖及其 ONNX/tokenizer 传递依赖会打入 `worknexus-api` fat jar；实测 fat jar 从约 49MB 增至约 211MB（增加约 162MB），部署时需预留镜像体积。
+- **配置**：`vector.provider`（`VECTOR_PROVIDER`，默认 `stub`）与 `vector.qdrant-url`（`QDRANT_URL`，默认 `http://localhost:6333`）；`stub` 下向量写入为空操作、检索返回空列表，不依赖 Qdrant。`qdrant` 时自动确保集合 `worknexus`（512 维 Cosine），`POST /api/reviews/{id}/submit` 写经验库后索引经验案例，归档阶段索引文档 `normalizedText`，相似度阈值 0.35，HTTP 失败只告警不阻断主链路。
+- **评测脚本**：`bash scripts/vector-eval.sh` 默认 `VECTOR_PROVIDER=qdrant`，需先起 Qdrant；对 `scripts/vector-eval-fixture.json` 的 10 条标注样本建立索引并查询 top-3，输出 `recall@3`，>= 0.6 输出 `PASS`，结果只写临时目录不落仓库；Qdrant 未启动时明确报错并非零退出。
 
 ## MCP `/mcp` 调用示例
 
@@ -148,7 +159,7 @@ WorkNexus/
 ├── pom.xml                     # Maven 聚合工程
 ├── mvn-local.sh                # 本地 Maven 启动脚本（加载 .env）
 ├── Dockerfile                  # 应用镜像
-├── docker-compose.yml          # app / mysql / redis / minio 四服务
+├── docker-compose.yml          # app / mysql / redis / minio / qdrant 五服务
 ├── .env.example                # 环境变量样例（不含真实口令）
 ├── README.md                   # 本文件
 ├── API.md                      # 接口文档
@@ -156,7 +167,9 @@ WorkNexus/
 ├── DEVELOPMENT-WorkNexus.md    # 开发文档
 ├── scripts/
 │   ├── demo.sh                 # 四条主线演示脚本
-│   └── demo-fixture.sql        # 演示数据（幂等）
+│   ├── demo-fixture.sql        # 演示数据（幂等）
+│   ├── vector-eval.sh          # 向量检索 recall@3 评测脚本
+│   └── vector-eval-fixture.json # 10 条标注样本
 ├── worknexus-common/           # 通用基础
 ├── worknexus-domain/           # 领域模型与规则
 ├── worknexus-infra/            # 仓储、Flyway 迁移、初始化

@@ -3,6 +3,7 @@ package com.worknexus.api.pipeline;
 import com.worknexus.common.TraceContext;
 import com.worknexus.infra.files.FileAssetService;
 import com.worknexus.infra.storage.StorageConfig;
+import com.worknexus.infra.vector.VectorConfig;
 import com.worknexus.pipeline.ArchiveStage;
 import com.worknexus.pipeline.ClassifyStage;
 import com.worknexus.pipeline.ParseStage;
@@ -42,7 +43,8 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
         ClassifyStage.class,
         ArchiveStage.class,
         SnapshotService.class,
-        StorageConfig.class
+        StorageConfig.class,
+        VectorConfig.class
 })
 public class PipelineController {
 

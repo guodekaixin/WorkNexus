@@ -2,6 +2,7 @@ package com.worknexus.api.review;
 
 import com.worknexus.infra.files.FileAssetService;
 import com.worknexus.infra.storage.StorageConfig;
+import com.worknexus.infra.vector.VectorConfig;
 import com.worknexus.pipeline.ReviewService;
 import com.worknexus.pipeline.chat.ConversationService;
 import com.worknexus.pipeline.chat.SystemMessageService;
@@ -25,7 +26,8 @@ import org.springframework.web.bind.annotation.RestController;
         SystemMessageService.class,
         ConversationService.class,
         FileAssetService.class,
-        StorageConfig.class
+        StorageConfig.class,
+        VectorConfig.class
 })
 public class ReviewController {
 

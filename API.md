@@ -140,6 +140,38 @@ JSON-RPC 2.0 子集，统一入口：`POST /mcp`，请求体包含 `jsonrpc`、`
 
 未知 method 返回 JSON-RPC 错误：`{"jsonrpc":"2.0","id":...,"error":{"code":-32601,"message":"Method not found: ..."}}`。未知工具名会抛参数异常（HTTP 400，`40001`）。
 
+## 10.1 Agent 工具 search_similar_docs
+
+向量检索同类历史文档与经验案例（内部 Agent 工具，`ToolRegistry` 注册名 `search_similar_docs`）。
+
+- 入参 JSON：`text`（查询文本）；缺省时依次回退 `docType`、`normalizedText`。
+- 行为：当 `VECTOR_PROVIDER=qdrant` 时调用 Qdrant 检索（`limit=5`，`score_threshold=0.35`）；`stub`（默认）或 Qdrant 不可用时返回空结果，不抛异常。
+- 返回结构（无论真实检索或 stub 均为新结构）：
+
+```json
+{
+  "tool": "search_similar_docs",
+  "matches": 1,
+  "items": [
+    {
+      "score": 0.8123,
+      "payload": {
+        "docType": "周报表",
+        "documentId": 1,
+        "dataRecordId": 2,
+        "failurePattern": "CLASSIFY_UNCERTAIN",
+        "strategy": "{\"and\":[]}",
+        "source": "experience_case"
+      }
+    }
+  ],
+  "status": "OK"
+}
+```
+
+- 字段：`matches` 为命中条数（与 `items` 长度一致）；`items[].score` 为 Qdrant 相似度分数；`items[].payload` 为索引时写入的 payload（经验案例 `source=experience_case` 含 `docType`/`documentId`/`dataRecordId`/`failurePattern`/`strategy`，文档索引 `source=document` 含 `docType`/`documentId`/`dataRecordId`）。
+- 工具内部异常时降级为旧格式：`{"tool":"search_similar_docs","matches":0,"status":"OK"}`。
+
 ## 11. 错误码表
 
 | HTTP 状态 | 错误码 / 响应字段 | 含义 | 典型场景 |

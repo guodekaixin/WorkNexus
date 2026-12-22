@@ -1,9 +1,11 @@
 package com.worknexus.pipeline;
 
+import com.worknexus.infra.vector.VectorStoreService;
 import com.worknexus.pipeline.chat.SystemMessageService;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.sql.Types;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -25,10 +27,15 @@ public class ReviewService {
 
     private final JdbcTemplate jdbcTemplate;
     private final SystemMessageService systemMessageService;
+    private final VectorStoreService vectorStoreService;
 
-    public ReviewService(JdbcTemplate jdbcTemplate, SystemMessageService systemMessageService) {
+    public ReviewService(
+            JdbcTemplate jdbcTemplate,
+            SystemMessageService systemMessageService,
+            VectorStoreService vectorStoreService) {
         this.jdbcTemplate = jdbcTemplate;
         this.systemMessageService = systemMessageService;
+        this.vectorStoreService = vectorStoreService;
     }
 
     public List<ReviewItem> listPending(String status) {
@@ -75,7 +82,8 @@ public class ReviewService {
         Long evalDatasetId = insertEvalDataset(
                 review.documentId(), humanPayloadJson, correctedCategoryId);
 
-        upsertExperienceCase(review, humanPayloadJson, ruleExpr);
+        ExperienceUpsert experience = upsertExperienceCase(review, humanPayloadJson, ruleExpr);
+        indexExperienceCase(reviewId, review, experience);
 
         boolean hasRule = ruleExpr != null && !ruleExpr.isBlank();
         if (hasRule && correctedCategoryId != null) {
@@ -152,7 +160,7 @@ public class ReviewService {
         return key == null ? null : key.longValue();
     }
 
-    private void upsertExperienceCase(
+    private ExperienceUpsert upsertExperienceCase(
             ReviewRow review, String humanPayloadJson, String ruleExpr) {
         String docType = null;
         if (review.dataRecordId() != null) {
@@ -187,6 +195,23 @@ public class ReviewService {
                             + "VALUES (?, ?, ?, 1, 0, NOW())",
                     docType, failurePattern, effectiveStrategy);
         }
+        return new ExperienceUpsert(docType, failurePattern, effectiveStrategy);
+    }
+
+    private void indexExperienceCase(Long reviewId, ReviewRow review, ExperienceUpsert experience) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("docType", experience.docType());
+        payload.put("documentId", review.documentId());
+        payload.put("dataRecordId", review.dataRecordId());
+        payload.put("failurePattern", experience.failurePattern());
+        payload.put("strategy", experience.effectiveStrategy());
+        payload.put("source", "experience_case");
+        String text = experience.docType() + " " + experience.failurePattern()
+                + " " + experience.effectiveStrategy();
+        vectorStoreService.upsert("experience:" + reviewId, text, payload);
+    }
+
+    private record ExperienceUpsert(String docType, String failurePattern, String effectiveStrategy) {
     }
 
     private record ReviewRow(

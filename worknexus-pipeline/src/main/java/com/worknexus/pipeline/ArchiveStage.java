@@ -1,9 +1,12 @@
 package com.worknexus.pipeline;
 
 import com.worknexus.domain.pipeline.ParsedDoc;
+import com.worknexus.infra.vector.VectorStoreService;
 import java.math.BigDecimal;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
@@ -16,9 +19,11 @@ import org.springframework.stereotype.Component;
 public class ArchiveStage {
 
     private final JdbcTemplate jdbcTemplate;
+    private final VectorStoreService vectorStoreService;
 
-    public ArchiveStage(JdbcTemplate jdbcTemplate) {
+    public ArchiveStage(JdbcTemplate jdbcTemplate, VectorStoreService vectorStoreService) {
         this.jdbcTemplate = jdbcTemplate;
+        this.vectorStoreService = vectorStoreService;
     }
 
     public Long archive(ParsedDoc parsedDoc, ClassifyStage.Result classification) {
@@ -55,7 +60,20 @@ public class ArchiveStage {
         if (key == null) {
             throw new IllegalStateException("insert archive_record did not return a generated key");
         }
+        indexDocument(parsedDoc, ref);
         return key.longValue();
+    }
+
+    private void indexDocument(ParsedDoc parsedDoc, DataRecordRef ref) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("docType", parsedDoc.getDocType());
+        payload.put("documentId", ref.documentId());
+        payload.put("dataRecordId", parsedDoc.getDataRecordId());
+        payload.put("source", "document");
+        vectorStoreService.upsert(
+                "document:" + parsedDoc.getDataRecordId(),
+                parsedDoc.getNormalizedText(),
+                payload);
     }
 
     private record DataRecordRef(Long documentId, Long workspaceId) {

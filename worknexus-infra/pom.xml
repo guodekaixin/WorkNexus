@@ -46,5 +46,10 @@
             <artifactId>minio</artifactId>
             <version>8.5.15</version>
         </dependency>
+        <dependency>
+            <groupId>dev.langchain4j</groupId>
+            <artifactId>langchain4j-embeddings-bge-small-zh</artifactId>
+            <version>1.9.0-beta16</version>
+        </dependency>
     </dependencies>
 </project>

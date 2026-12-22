@@ -20,6 +20,10 @@ acl:
     scan-ms: 60000
     enabled: true
 
+vector:
+  provider: ${VECTOR_PROVIDER:stub}
+  qdrant-url: ${QDRANT_URL:http://localhost:6333}
+
 worknexus:
   model:
     provider: ${LLM_PROVIDER:stub}
