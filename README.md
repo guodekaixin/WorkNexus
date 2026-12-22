@@ -125,6 +125,37 @@ DB_CONTAINER=my-mysql DB_PASSWORD='***' bash scripts/demo.sh
 - **配置**：`vector.provider`（`VECTOR_PROVIDER`，默认 `stub`）与 `vector.qdrant-url`（`QDRANT_URL`，默认 `http://localhost:6333`）；`stub` 下向量写入为空操作、检索返回空列表，不依赖 Qdrant。`qdrant` 时自动确保集合 `worknexus`（512 维 Cosine），`POST /api/reviews/{id}/submit` 写经验库后索引经验案例，归档阶段索引文档 `normalizedText`，相似度阈值 0.35，HTTP 失败只告警不阻断主链路。
 - **评测脚本**：`bash scripts/vector-eval.sh` 默认 `VECTOR_PROVIDER=qdrant`，需先起 Qdrant；对 `scripts/vector-eval-fixture.json` 的 10 条标注样本建立索引并查询 top-3，输出 `recall@3`，>= 0.6 输出 `PASS`，结果只写临时目录不落仓库；Qdrant 未启动时明确报错并非零退出。
 
+### 压测与 Prometheus 监控（W8-3）
+
+- **业务看板 vs 运行时监控**：`GET /api/metrics/efficiency` 保持原样不变，从 MySQL 现算业务结果（任务总数、成功率、复核率、Agent 闭环率、Token/成本、任务 P95 耗时），用于业务汇报；`/actuator/prometheus` 暴露运行时监控指标（`http_server_requests_seconds` 直方图、`jvm_memory_used_bytes` 等 JVM/HTTP 指标），供 Prometheus 抓取与告警。两者分工：前者看业务结果，后者看运行时健康。
+- **Actuator 端点**：`application.yml` 暴露 `health,metrics,prometheus`，所有指标带公共标签 `application=worknexus`；`http.server.requests` 开启 `percentiles-histogram`，`/actuator/prometheus` 中可查到 `http_server_requests_seconds_bucket`。
+- **压测脚本**：`scripts/loadtest.sh` 以 `CONCURRENCY` 并发向 `POST /api/imports` 发送 `ROUNDS` 个合法导入请求，统计总请求数、成功数(2xx)、错误数、错误率、P50/P95/P99 延迟与吞吐，结果 JSON 只写入 `OUT_DIR`（默认 `${TMPDIR:-/tmp}`，scratch，不入仓），脚本自身不删除任何业务数据。
+
+```bash
+# 默认值：BASE_URL=http://localhost:8080 CONCURRENCY=20 ROUNDS=100 MAX_P95_MS= OUT_DIR=${TMPDIR:-/tmp}
+BASE_URL=http://localhost:8080 CONCURRENCY=20 ROUNDS=100 bash scripts/loadtest.sh
+
+# 设置 P95 门槛（毫秒）：超过时脚本 exit 1
+MAX_P95_MS=500 bash scripts/loadtest.sh
+
+# 指定结果输出目录
+OUT_DIR=/tmp/wn-loadtest bash scripts/loadtest.sh
+```
+
+退出码：`MAX_P95_MS` 非空且 P95 超过阈值时 exit 1；否则只要错误率 <= 1% 即 exit 0，否则 exit 1。
+
+Prometheus 抓取配置示例（`prometheus.yml`）：
+
+```yaml
+scrape_configs:
+  - job_name: worknexus
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ['localhost:8080']
+```
+
+Grafana 可选：将 Prometheus 添加为数据源后，可导入 JVM (Micrometer) 或 Spring Boot 看板，按 `application="worknexus"`、`uri`、`status` 过滤 `http_server_requests_seconds_*` 与 `jvm_memory_used_bytes`。
+
 ## MCP `/mcp` 调用示例
 
 ```bash
@@ -169,7 +200,8 @@ WorkNexus/
 │   ├── demo.sh                 # 四条主线演示脚本
 │   ├── demo-fixture.sql        # 演示数据（幂等）
 │   ├── vector-eval.sh          # 向量检索 recall@3 评测脚本
-│   └── vector-eval-fixture.json # 10 条标注样本
+│   ├── vector-eval-fixture.json # 10 条标注样本
+│   └── loadtest.sh             # 导入接口压测脚本（结果只写临时目录）
 ├── worknexus-common/           # 通用基础
 ├── worknexus-domain/           # 领域模型与规则
 ├── worknexus-infra/            # 仓储、Flyway 迁移、初始化

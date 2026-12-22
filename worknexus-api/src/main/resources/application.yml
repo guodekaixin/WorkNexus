@@ -24,6 +24,21 @@ vector:
   provider: ${VECTOR_PROVIDER:stub}
   qdrant-url: ${QDRANT_URL:http://localhost:6333}
 
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,metrics,prometheus
+  endpoint:
+    prometheus:
+      enabled: true
+  metrics:
+    tags:
+      application: worknexus
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+
 worknexus:
   model:
     provider: ${LLM_PROVIDER:stub}

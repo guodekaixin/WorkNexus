@@ -119,6 +119,28 @@ SYSTEM 消息会话标题为 `SYSTEM-{type}-{refId}`，写入失败只记录告�
 | --- | --- | --- | --- |
 | GET | `/api/metrics/efficiency` | 无 | 返回 `{totalTasks, successRate, reviewCount, reviewRate, agentRunCount, agentSuccessCount, agentClosureRate, totalTokens, totalCost, p95DurationMs}` |
 
+### 9.1 运行时监控 Actuator / Prometheus
+
+`GET /api/metrics/efficiency` 仍是业务结果看板（从 MySQL 现算）；运行时监控由 Spring Boot Actuator 暴露：
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/actuator/health` | 健康检查 |
+| GET | `/actuator/metrics` | Micrometer 指标列表与单项查询 |
+| GET | `/actuator/prometheus` | Prometheus 文本格式指标；含 `http_server_requests_seconds` 直方图（`http_server_requests_seconds_bucket`）、`jvm_memory_used_bytes` 等，公共标签 `application=worknexus` |
+
+Prometheus 抓取配置示例：
+
+```yaml
+scrape_configs:
+  - job_name: worknexus
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ['localhost:8080']
+```
+
+压测可运行 `bash scripts/loadtest.sh`（环境变量 `BASE_URL`、`CONCURRENCY`、`ROUNDS`、`MAX_P95_MS`、`OUT_DIR`），结果 JSON 只写临时目录，不入仓。
+
 ## 10. MCP Server `/mcp`
 
 JSON-RPC 2.0 子集，统一入口：`POST /mcp`，请求体包含 `jsonrpc`、`id`、`method`、`params`（可选）。
