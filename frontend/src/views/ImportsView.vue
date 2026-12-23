@@ -1,6 +1,14 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { createImport, getFileUrl, uploadFile } from '../api/imports'
+import {
+  getStepSnapshot,
+  runClassifyOnly,
+  runClassifySmart,
+  runFullPipeline,
+  stepsForMode,
+  subscribeProgress,
+} from '../api/pipeline'
 
 const workspaceId = ref(1)
 const uploaderId = ref('')
@@ -21,6 +29,141 @@ const traceId = ref('')
 const submitting = ref(false)
 const importError = ref(null)
 const importResult = ref(null)
+
+const pipelineRecordId = ref('')
+const pipelineTraceId = ref('')
+const pipelineMode = ref('FULL_PIPELINE')
+const pipelineRunning = ref(false)
+const pipelineError = ref(null)
+const pipelineTaskId = ref(null)
+const pipelineStatus = ref('idle')
+const progressEvents = ref([])
+const progressNote = ref('')
+const snapshots = ref([])
+const snapshotNotes = ref([])
+const smartResult = ref(null)
+let progressSource = null
+
+const progressPct = computed(() => {
+  const list = progressEvents.value
+  if (!list.length) return 0
+  const numeric = list.map((item) => Number(item.pct)).filter((n) => Number.isFinite(n))
+  return numeric.length ? numeric[numeric.length - 1] : 0
+})
+
+onBeforeUnmount(() => {
+  if (progressSource) {
+    progressSource.close()
+    progressSource = null
+  }
+})
+
+function closeProgress() {
+  if (progressSource) {
+    progressSource.close()
+    progressSource = null
+  }
+}
+
+async function collectProgress(taskId) {
+  progressEvents.value = []
+  progressNote.value = ''
+  closeProgress()
+  await new Promise((resolve) => {
+    let settled = false
+    const finish = () => {
+      if (settled) return
+      settled = true
+      closeProgress()
+      resolve()
+    }
+    progressSource = subscribeProgress(taskId, {
+      onProgress: (event) => {
+        progressEvents.value = [...progressEvents.value, event]
+        if (Number(event.pct) >= 100) finish()
+      },
+    })
+    setTimeout(finish, 2500)
+  })
+  if (!progressEvents.value.length) {
+    progressNote.value = '流水线同步执行完成，SSE 订阅未捕获到进度事件；以下为持久化步骤快照。'
+  }
+}
+
+async function loadSnapshots(taskId, mode) {
+  snapshots.value = []
+  snapshotNotes.value = []
+  const results = await Promise.all(
+    stepsForMode(mode).map(async (step) => {
+      try {
+        const data = await getStepSnapshot(taskId, step)
+        return { step, data }
+      } catch (cause) {
+        return { step, error: describeError(cause) }
+      }
+    }),
+  )
+  snapshots.value = results.filter((item) => item.data)
+  snapshotNotes.value = results
+    .filter((item) => item.error)
+    .map((item) => `${item.step}: ${item.error.code || '40001'} ${item.error.message}`)
+}
+
+async function executePipeline(mode) {
+  if (pipelineRunning.value) return
+  pipelineError.value = null
+  smartResult.value = null
+  const recordId = Number(pipelineRecordId.value)
+  if (!Number.isInteger(recordId) || recordId <= 0) {
+    pipelineError.value = { code: 'VALIDATION', message: '请填写有效的 dataRecordId' }
+    return
+  }
+  pipelineRunning.value = true
+  pipelineStatus.value = 'running'
+  pipelineTaskId.value = null
+  snapshots.value = []
+  snapshotNotes.value = []
+  progressEvents.value = []
+  progressNote.value = ''
+  try {
+    const payload = { dataRecordId: recordId, traceId: pipelineTraceId.value.trim() || undefined }
+    const result = mode === 'CLASSIFY_ONLY'
+      ? await runClassifyOnly(payload)
+      : await runFullPipeline(payload)
+    pipelineTaskId.value = result && result.taskId
+    await collectProgress(result.taskId)
+    await loadSnapshots(result.taskId, mode)
+    pipelineStatus.value = 'done'
+  } catch (cause) {
+    pipelineError.value = describeError(cause)
+    pipelineStatus.value = 'error'
+  } finally {
+    closeProgress()
+    pipelineRunning.value = false
+  }
+}
+
+async function executeSmartClassify() {
+  if (pipelineRunning.value) return
+  pipelineError.value = null
+  smartResult.value = null
+  const recordId = Number(pipelineRecordId.value)
+  if (!Number.isInteger(recordId) || recordId <= 0) {
+    pipelineError.value = { code: 'VALIDATION', message: '请填写有效的 dataRecordId' }
+    return
+  }
+  pipelineRunning.value = true
+  try {
+    smartResult.value = await runClassifySmart({
+      dataRecordId: recordId,
+      traceId: pipelineTraceId.value.trim() || undefined,
+    })
+  } catch (cause) {
+    pipelineError.value = describeError(cause)
+  } finally {
+    pipelineRunning.value = false
+  }
+}
 
 const acceptAttr = computed(() =>
   '.png,.jpg,.jpeg,.gif,.webp,.mp4,.mov,.webm,.pdf,.doc,.docx,.xls,.xlsx,.csv,.json,.txt,.md,.zip',
@@ -147,6 +290,9 @@ async function handleImport() {
   submitting.value = true
   try {
     importResult.value = await createImport(body)
+    if (importResult.value && importResult.value.dataRecordId !== undefined) {
+      pipelineRecordId.value = String(importResult.value.dataRecordId)
+    }
   } catch (cause) {
     importError.value = describeError(cause)
   } finally {
@@ -159,7 +305,7 @@ async function handleImport() {
   <section class="imports-view">
     <header class="page-header">
       <h1 class="page-title">导入与流水线</h1>
-      <p class="page-subtitle">上传原文件、登记导入记录；流水线执行与快照将在 W10-3 接入</p>
+      <p class="page-subtitle">上传原文件、登记导入记录、执行流水线并查看 SSE 进度与步骤快照</p>
     </header>
 
     <div class="imports-grid">
@@ -352,6 +498,117 @@ async function handleImport() {
         </form>
       </section>
     </div>
+
+    <section class="card panel" aria-labelledby="pipeline-title">
+      <h2 id="pipeline-title" class="panel-title">流水线执行与步骤快照</h2>
+      <p class="panel-desc">
+        提交导入登记后会自动带入 dataRecordId；执行后订阅 SSE 进度并读取各步骤不可变快照。
+      </p>
+
+      <div v-if="pipelineError" class="error-banner" role="alert">
+        <span v-if="pipelineError.code" class="error-code font-mono">{{ pipelineError.code }}</span>
+        <span>{{ pipelineError.message }}</span>
+      </div>
+
+      <form class="stack-form" @submit.prevent="executePipeline(pipelineMode)">
+        <div class="field-row">
+          <div class="field">
+            <label class="field-label" for="pipeline-record">dataRecordId</label>
+            <input
+              id="pipeline-record"
+              v-model="pipelineRecordId"
+              class="field-input"
+              type="number"
+              min="1"
+              placeholder="导入登记后自动填入"
+              required
+            />
+          </div>
+          <div class="field">
+            <label class="field-label" for="pipeline-trace">Trace ID（可空）</label>
+            <input
+              id="pipeline-trace"
+              v-model="pipelineTraceId"
+              class="field-input"
+              type="text"
+              placeholder="留空由后端生成"
+            />
+          </div>
+        </div>
+
+        <div class="form-actions">
+          <button
+            type="submit"
+            class="btn btn-primary"
+            :disabled="pipelineRunning"
+            @click="pipelineMode = 'FULL_PIPELINE'"
+          >
+            {{ pipelineRunning ? '执行中...' : '执行完整流水线' }}
+          </button>
+          <button
+            type="button"
+            class="btn"
+            :disabled="pipelineRunning"
+            @click="pipelineMode = 'CLASSIFY_ONLY'; executePipeline('CLASSIFY_ONLY')"
+          >
+            仅分类归档
+          </button>
+          <button
+            type="button"
+            class="btn"
+            :disabled="pipelineRunning"
+            @click="executeSmartClassify"
+          >
+            智能分类试探
+          </button>
+          <span v-if="pipelineTaskId" class="form-hint">
+            taskId=<span class="font-mono">{{ pipelineTaskId }}</span> · 状态={{ pipelineStatus }}
+          </span>
+        </div>
+      </form>
+
+      <div v-if="smartResult" class="success-banner" role="status">
+        智能分类：categoryId={{ smartResult.categoryId ?? 'null' }}，
+        basisType={{ smartResult.basisType ?? 'null' }}，
+        confidence={{ smartResult.confidence }}，
+        needHuman={{ smartResult.needHuman }}
+      </div>
+
+      <div v-if="progressEvents.length" class="progress-section">
+        <div class="progress-head">
+          <span class="sub-title">SSE 进度</span>
+          <span class="font-mono progress-pct">{{ progressPct }}%</span>
+        </div>
+        <div class="progress-track" role="progressbar" :aria-valuenow="progressPct" aria-valuemin="0" aria-valuemax="100">
+          <div class="progress-fill" :style="{ width: `${Math.max(0, Math.min(100, progressPct))}%` }"></div>
+        </div>
+        <ul class="progress-list">
+          <li v-for="(event, index) in progressEvents" :key="index" class="font-mono">
+            {{ event.step }} · {{ event.pct !== null && event.pct !== undefined ? `${event.pct}%` : '无百分比' }}
+          </li>
+        </ul>
+      </div>
+      <p v-if="progressNote" class="empty-hint">{{ progressNote }}</p>
+
+      <div v-if="snapshots.length" class="snapshots-section">
+        <h3 class="sub-title">步骤快照</h3>
+        <div class="snapshot-grid">
+          <article v-for="item in snapshots" :key="item.step" class="snapshot-card">
+            <header class="snapshot-head">
+              <strong>{{ item.step }}</strong>
+              <span class="font-mono snapshot-key">{{ item.data.snapshotKey }}</span>
+            </header>
+            <pre class="snapshot-content font-mono">{{ item.data.content }}</pre>
+          </article>
+        </div>
+      </div>
+      <ul v-if="snapshotNotes.length" class="snapshot-notes">
+        <li v-for="note in snapshotNotes" :key="note" class="empty-hint">{{ note }}</li>
+      </ul>
+      <p v-if="pipelineStatus === 'done' && !snapshots.length && !snapshotNotes.length" class="empty-hint">
+        本次执行未返回步骤快照。
+      </p>
+    </section>
   </section>
 </template>
 
@@ -626,6 +883,106 @@ async function handleImport() {
 
   .panel {
     padding: 16px;
+  }
+}
+
+.progress-section,
+.snapshots-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.progress-pct {
+  color: var(--color-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.progress-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--color-border);
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  background: var(--color-primary);
+  transition: width var(--transition-base);
+}
+
+.progress-list,
+.snapshot-notes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.progress-list li {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+
+.snapshot-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.snapshot-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background);
+}
+
+.snapshot-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--color-text);
+  font-size: 13px;
+}
+
+.snapshot-key {
+  color: var(--color-text-muted);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.snapshot-content {
+  max-height: 220px;
+  margin: 0;
+  overflow: auto;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+@media (max-width: 767px) {
+  .snapshot-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>
