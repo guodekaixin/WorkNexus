@@ -4,6 +4,7 @@
 !DEVELOPMENT-WorkNexus.md
 !README.md
 !API.md
+!PERFORMANCE.md
 
 # 本地凭据与构建产物，不进仓库
 .env

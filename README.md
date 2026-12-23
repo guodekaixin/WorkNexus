@@ -165,6 +165,13 @@ OUT_DIR=/tmp/wn-loadtest bash scripts/loadtest.sh
 
 退出码：`MAX_P95_MS` 非空且 P95 超过阈值时 exit 1；否则只要错误率 <= 1% 即 exit 0，否则 exit 1。
 
+### 并发梯度压测与连接池调优（W9-3）
+
+- **梯度压测**：`scripts/loadtest-matrix.sh` 复用 `scripts/loadtest.sh`，按 `LEVELS`（默认 `20 50 100`）逐个并发级别各跑一轮，每级请求数为 `ROUNDS_PER_LEVEL`（默认 `100`），向 `POST /api/imports` 发送固定 `workspaceId=1`、`operatorId=101` 的负载；输出每个级别结果 JSON 路径与 `P50/P95/P99/错误率/吞吐` 摘要，全部通过时最后打印一行 `MATRIX OK`。
+- **运行方式**：`BASE_URL=http://localhost:8080 bash scripts/loadtest-matrix.sh`；可用 `LEVELS="20 50"`、`ROUNDS_PER_LEVEL=100`、`OUT_DIR=/tmp/wn-matrix` 覆盖。结果 JSON 只写入 `OUT_DIR`（未指定时为临时目录），不写入仓库。
+- **连接池参数**：`application.yml` 的 `spring.datasource.hikari` 均可由环境变量覆盖，默认 `maximum-pool-size=30`、`minimum-idle=10`、`connection-timeout=10000ms`、`validation-timeout=5000ms`、`idle-timeout=600000ms`、`max-lifetime=1800000ms`、`leak-detection-threshold=0`（对应 `.env.example` 中 `DB_POOL_*` 占位键）；调优前后对比与瓶颈定位方法见 [`PERFORMANCE.md`](PERFORMANCE.md)。
+- **监控入口**：压测期间在 `http://localhost:9090`（Prometheus）或 `http://localhost:3000`（Grafana）观察；应用侧指标入口为 `GET /actuator/prometheus`，其中 `hikaricp_connections_active`、`hikaricp_connections_pending`、`hikaricp_connections_max` 用于判断连接池是否打满。
+
 Prometheus 抓取配置示例（`prometheus.yml`）：
 
 ```yaml
