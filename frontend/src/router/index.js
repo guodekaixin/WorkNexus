@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import StubView from '../views/StubView.vue'
 import ImportsView from '../views/ImportsView.vue'
 import ReviewsView from '../views/ReviewsView.vue'
+import DocumentsView from '../views/DocumentsView.vue'
 import LoginView from '../views/LoginView.vue'
 import DashboardView from '../views/DashboardView.vue'
 import { authStore, initAuth } from '../stores/auth'
@@ -50,11 +51,11 @@ const routes = [
   {
     path: '/documents',
     name: 'documents',
-    component: StubView,
+    component: DocumentsView,
     meta: {
       title: '文档与 ACL',
       phase: 'W10-5',
-      note: '文档分享、下发、接收、撤销与 ACL 到期回收将在 W10-5 实现。',
+      note: '文档分享、下发、接收/拒绝/撤销、只读查看与 ACL 到期回收已实现。',
     },
   },
   {
