@@ -52,11 +52,11 @@ cd worknexus-api && bash ../mvn-local.sh spring-boot:run
 ### B. 容器运行
 
 ```bash
-# 先在 .env 中设置 MYSQL_ROOT_PASSWORD（docker-compose.yml 强制要求该变量）
+# 先在 .env 中设置 MYSQL_ROOT_PASSWORD 与 GRAFANA_ADMIN_PASSWORD（docker-compose.yml 强制要求这两个变量）
 docker compose up -d --build
 ```
 
-compose 启动五个服务：
+compose 启动七个服务：
 
 | 服务 | 端口映射 |
 | --- | --- |
@@ -65,8 +65,16 @@ compose 启动五个服务：
 | `redis` | `6380:6379` |
 | `minio` | `9000:9000`、`9001:9001` |
 | `qdrant` | `6333:6333`、`6334:6334` |
+| `prometheus` | `9090:9090` |
+| `grafana` | `3000:3000` |
 
-注意：compose 需要 `.env` 中的 `MYSQL_ROOT_PASSWORD`（缺失会直接报错退出）；`app` 会使用它作为数据库口令。容器内应用地址为 `http://localhost:8081`。`app:8081` 默认使用 compose 内的 MinIO 对象存储。`VECTOR_PROVIDER` 默认 `stub`，现有 compose 演示不依赖 Qdrant；需要向量检索时设置 `VECTOR_PROVIDER=qdrant`。
+注意：compose 需要 `.env` 中的 `MYSQL_ROOT_PASSWORD` 与 `GRAFANA_ADMIN_PASSWORD`（缺失会直接报错退出）；`app` 会使用前者作为数据库口令。容器内应用地址为 `http://localhost:8081`。`app:8081` 默认使用 compose 内的 MinIO 对象存储。`VECTOR_PROVIDER` 默认 `stub`，现有 compose 演示不依赖 Qdrant；需要向量检索时设置 `VECTOR_PROVIDER=qdrant`。模型权重由镜像 slim 阶段从 fat jar 解出并随 `model-data` 卷挂到 `/app/models`，应用通过 `VECTOR_MODEL_PATH=/app/models/bge-small-zh` 从外挂目录加载（容器内 `/app/models/bge-small-zh` 缺少文件时入口脚本会从镜像内 `/app/models-baked` 复制）。
+
+### 监控与登录
+
+- Prometheus：`http://localhost:9090`，每 15s 抓取 `app:8080/actuator/prometheus`，加载 `monitoring/alerts.yml`（`WorknexusDown`、`HighHttp5xxRate`、`HighP95Latency`）。
+- Grafana：`http://localhost:3000`，自动配置 Prometheus 数据源与 `WorkNexus` 看板（请求速率、P95 延迟、JVM 堆、up）；账号 `admin`，口令来自 `.env` 的 `GRAFANA_ADMIN_PASSWORD`，仓库不保存真实口令。
+- 应用登录：在 `.env` 设置 `AUTH_ENABLED=true` 后，`POST /api/auth/login` 使用 `.env` 中的 `AUTH_BOOTSTRAP_PASSWORD`（仅开发便利，启动写入哈希）或其他已配置口令登录，换取 Bearer 令牌；口令只写在本机 `.env`，不写入仓库。
 
 ## 环境变量
 
@@ -88,6 +96,8 @@ compose 启动五个服务：
 | `AUTH_ENABLED` | 是否启用登录鉴权与 RBAC（默认 `false`，离线测试与 demo 零改动） | |
 | `AUTH_SECRET` | 令牌 HMAC-SHA256 签名密钥（启用且为空时启动生成进程内随机密钥并打 WARN） | |
 | `AUTH_BOOTSTRAP_PASSWORD` | 仅开发便利：非空时启动为 `password_hash IS NULL` 的 ACTIVE 用户写入该口令哈希，勿写入仓库 | |
+| `VECTOR_MODEL_PATH` | 外挂 BGE-small-zh 权重目录（含 `bge-small-zh.onnx` 与 `bge-small-zh-tokenizer.json`）；为空或文件缺失时回退内置 classpath 模型 | |
+| `GRAFANA_ADMIN_PASSWORD` | compose 中 Grafana `admin` 口令（必填，来自本机 `.env`） | |
 
 ### 登录鉴权与 RBAC（W9-1）
 
@@ -132,6 +142,7 @@ DB_CONTAINER=my-mysql DB_PASSWORD='***' bash scripts/demo.sh
 
 - **Embedding 模型**：`BAAI/bge-small-zh-v1.5`（中文优化，512 维，向量由模型默认输出归一化），以 `dev.langchain4j:langchain4j-embeddings-bge-small-zh:1.9.0-beta16` 形式从 Maven Central 下载到本机 `~/.m2`（jar 约 56MB，内含 ONNX 权重与 tokenizer），许可证 **Apache-2.0**；运行时从 classpath 加载模型，不访问外网（本机 Hugging Face 直连不可用，因此不走在线下载）。
 - **产物体积**：该依赖及其 ONNX/tokenizer 传递依赖会打入 `worknexus-api` fat jar；实测 fat jar 从约 49MB 增至约 211MB（增加约 162MB），部署时需预留镜像体积。
+- **模型权重外挂（W9-2）**：`Dockerfile` 的 `slim` 阶段用 `alpine:3` 从 fat jar 解出 `bge-small-zh.onnx` 与 `bge-small-zh-tokenizer.json` 到 `/out/models/bge-small-zh/`，并用 `zip -d` 删除约 53MB 的模型依赖 jar，再经 `layertools` 分层 `extract`；最终镜像按 `dependencies`、`spring-boot-loader`、`snapshot-dependencies`、`application` 分层 COPY，代码重建不重复推送模型依赖层。compose 中 app 设置 `VECTOR_MODEL_PATH=/app/models/bge-small-zh` 并挂载 `model-data:/app/models`；权重缺失时入口脚本从 `/app/models-baked/` 复制。`EmbeddingService` 读取 `worknexus.vector.model-path`（默认空）：非空且两个权重文件存在时使用 `ExternalBgeSmallZhEmbeddingModel`（`PoolingMode.CLS`、512 维），否则回退内置 `BgeSmallZhEmbeddingModel`，本地 `java -jar` 与离线测试行为不变。
 - **配置**：`vector.provider`（`VECTOR_PROVIDER`，默认 `stub`）与 `vector.qdrant-url`（`QDRANT_URL`，默认 `http://localhost:6333`）；`stub` 下向量写入为空操作、检索返回空列表，不依赖 Qdrant。`qdrant` 时自动确保集合 `worknexus`（512 维 Cosine），`POST /api/reviews/{id}/submit` 写经验库后索引经验案例，归档阶段索引文档 `normalizedText`，相似度阈值 0.35，HTTP 失败只告警不阻断主链路。
 - **评测脚本**：`bash scripts/vector-eval.sh` 默认 `VECTOR_PROVIDER=qdrant`，需先起 Qdrant；对 `scripts/vector-eval-fixture.json` 的 10 条标注样本建立索引并查询 top-3，输出 `recall@3`，>= 0.6 输出 `PASS`，结果只写临时目录不落仓库；Qdrant 未启动时明确报错并非零退出。
 
@@ -200,7 +211,13 @@ WorkNexus/
 ├── pom.xml                     # Maven 聚合工程
 ├── mvn-local.sh                # 本地 Maven 启动脚本（加载 .env）
 ├── Dockerfile                  # 应用镜像
-├── docker-compose.yml          # app / mysql / redis / minio / qdrant 五服务
+├── docker-compose.yml          # app / mysql / redis / minio / qdrant / prometheus / grafana 七服务
+├── monitoring/
+│   ├── prometheus.yml          # 抓取 app:8080/actuator/prometheus（15s）
+│   ├── alerts.yml              # WorknexusDown / HighHttp5xxRate / HighP95Latency
+│   └── grafana/
+│       ├── provisioning/       # Prometheus 数据源与看板自动配置
+│       └── dashboards/worknexus.json # 请求速率 / P95 延迟 / JVM 堆 / up
 ├── .env.example                # 环境变量样例（不含真实口令）
 ├── README.md                   # 本文件
 ├── API.md                      # 接口文档

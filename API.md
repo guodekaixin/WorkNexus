@@ -129,15 +129,18 @@ SYSTEM 消息会话标题为 `SYSTEM-{type}-{refId}`，写入失败只记录告�
 | GET | `/actuator/metrics` | Micrometer 指标列表与单项查询 |
 | GET | `/actuator/prometheus` | Prometheus 文本格式指标；含 `http_server_requests_seconds` 直方图（`http_server_requests_seconds_bucket`）、`jvm_memory_used_bytes` 等，公共标签 `application=worknexus` |
 
-Prometheus 抓取配置示例：
+Prometheus 抓取配置示例（compose 内已提供 `monitoring/prometheus.yml`，每 15s 抓取 `app:8080/actuator/prometheus`）：
 
 ```yaml
 scrape_configs:
   - job_name: worknexus
     metrics_path: /actuator/prometheus
+    scrape_interval: 15s
     static_configs:
-      - targets: ['localhost:8080']
+      - targets: ['app:8080']
 ```
+
+`monitoring/alerts.yml` 定义三条告警：`WorknexusDown`（`up{job="worknexus"} == 0` 持续 1m）、`HighHttp5xxRate`（5xx 请求比例 > 0.05 持续 2m）、`HighP95Latency`（HTTP P95 > 1s 持续 2m）。compose 同时启动 Prometheus（`http://localhost:9090`）与 Grafana（`http://localhost:3000`，`admin` 口令来自本机 `.env` 的 `GRAFANA_ADMIN_PASSWORD`）；Grafana 自动配置 Prometheus 数据源与 `WorkNexus` 看板（请求速率、P95 延迟、JVM 堆、up）。
 
 压测可运行 `bash scripts/loadtest.sh`（环境变量 `BASE_URL`、`CONCURRENCY`、`ROUNDS`、`MAX_P95_MS`、`OUT_DIR`），结果 JSON 只写临时目录，不入仓。
 
@@ -168,6 +171,7 @@ JSON-RPC 2.0 子集，统一入口：`POST /mcp`，请求体包含 `jsonrpc`、`
 
 - 入参 JSON：`text`（查询文本）；缺省时依次回退 `docType`、`normalizedText`。
 - 行为：当 `VECTOR_PROVIDER=qdrant` 时调用 Qdrant 检索（`limit=5`，`score_threshold=0.35`）；`stub`（默认）或 Qdrant 不可用时返回空结果，不抛异常。
+- 向量模型权重：`worknexus.vector.model-path`（`VECTOR_MODEL_PATH`，默认空）非空且目录内 `bge-small-zh.onnx`、`bge-small-zh-tokenizer.json` 均存在时，从外挂目录加载 `ExternalBgeSmallZhEmbeddingModel`（CLS 池化、512 维，与内置模型向量一致）；否则回退 classpath 内置 `BgeSmallZhEmbeddingModel`。
 - 返回结构（无论真实检索或 stub 均为新结构）：
 
 ```json

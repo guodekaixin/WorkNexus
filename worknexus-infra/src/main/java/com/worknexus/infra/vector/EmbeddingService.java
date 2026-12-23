@@ -4,6 +4,9 @@ import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.model.embedding.EmbeddingModel;
 import dev.langchain4j.model.embedding.onnx.bgesmallzh.BgeSmallZhEmbeddingModel;
 import dev.langchain4j.model.output.Response;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import org.springframework.beans.factory.annotation.Value;
 
 /**
  * 本地 BGE-small-zh 向量生成封装（512 维，忽略/空文本返回固定维度零向量）。
@@ -17,6 +20,9 @@ public class EmbeddingService {
 
     private final Object modelLock = new Object();
     private volatile EmbeddingModel model;
+
+    @Value("${worknexus.vector.model-path:}")
+    private String modelPath = "";
 
     public int dimension() {
         return DIMENSION;
@@ -56,7 +62,7 @@ public class EmbeddingService {
                 current = model;
                 if (current == null) {
                     try {
-                        current = new BgeSmallZhEmbeddingModel();
+                        current = createModel();
                     } catch (Throwable t) {
                         throw new IllegalStateException(
                                 "failed to initialize BgeSmallZhEmbeddingModel", t);
@@ -66,5 +72,18 @@ public class EmbeddingService {
             }
         }
         return current;
+    }
+
+    private EmbeddingModel createModel() {
+        String configured = modelPath;
+        if (configured != null && !configured.isBlank()) {
+            Path dir = Path.of(configured.trim());
+            Path onnx = dir.resolve("bge-small-zh.onnx");
+            Path tokenizer = dir.resolve("bge-small-zh-tokenizer.json");
+            if (Files.isRegularFile(onnx) && Files.isRegularFile(tokenizer)) {
+                return new ExternalBgeSmallZhEmbeddingModel(onnx, tokenizer);
+            }
+        }
+        return new BgeSmallZhEmbeddingModel();
     }
 }

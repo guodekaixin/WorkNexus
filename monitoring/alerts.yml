@@ -1,0 +1,35 @@
+groups:
+  - name: worknexus
+    rules:
+      - alert: WorknexusDown
+        expr: up{job="worknexus"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "WorkNexus scrape target is down"
+          description: "Prometheus has been unable to scrape WorkNexus /actuator/prometheus for more than 1 minute."
+
+      - alert: HighHttp5xxRate
+        expr: |
+          sum(rate(http_server_requests_seconds_count{application="worknexus", status=~"5.."}[5m]))
+          /
+          sum(rate(http_server_requests_seconds_count{application="worknexus"}[5m])) > 0.05
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "WorkNexus HTTP 5xx rate is above 5%"
+          description: "The ratio of 5xx HTTP responses has been above 0.05 for more than 2 minutes."
+
+      - alert: HighP95Latency
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(http_server_requests_seconds_bucket{application="worknexus"}[5m]))
+          ) > 1
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "WorkNexus P95 HTTP latency is above 1s"
+          description: "The P95 HTTP request latency has been above 1 second for more than 2 minutes."
