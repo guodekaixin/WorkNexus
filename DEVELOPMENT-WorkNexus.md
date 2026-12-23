@@ -1257,6 +1257,15 @@ git ls-files | grep -E '(^|/)(\.env|.*\.log|target/|dist/)' || echo "clean"
 > **W8-2 已完成（2026-12-22，commit `f448f42`）**：`EmbeddingService` 封装本地中文 BGE-small-zh（512 维，Maven 权重随依赖下载）与 `VectorStoreService`（Qdrant REST、stub/qdrant 双 provider、失败降级）；`SearchSimilarDocsTool` 接入真实召回，`ReviewService.submit`/`ArchiveStage` 分别索引经验案例与文档文本；compose 加 qdrant 服务，README/API 与评测脚本同步。PM 验收：`bash mvn-local.sh test` 194 用例全绿（117 domain + 77 api，含 VectorSearchIntegrationTest 3 例），离线 `-o` 重跑通过；起 compose qdrant + fat jar（`VECTOR_PROVIDER=qdrant`）跑 demo `DEMO OK`，集合 `worknexus` 为 512 维 Cosine 且写入点位；`bash scripts/vector-eval.sh` 对 10 条中文样本 `recall@3=1.0000 (10/10) PASS`。实测首次评测因 Qdrant v1.20 查询 API 需 `query` 而非 `vector` 键返回 400，已由 Claude Code 修复后复测通过；fat jar 实测约 211MB（较之前约 +162MB，含 ONNX/tokenizer 传递依赖），README 已按实测修正。进程与容器已清理。
 > **W8-3 已完成（2026-12-22，commit `359b79e`）**：api 引入 actuator + micrometer-registry-prometheus，`GET /actuator/prometheus` 暴露 JVM/HTTP 指标（带 `application=worknexus` 标签），原业务看板 `/api/metrics/efficiency` 保留；新增 `scripts/loadtest.sh` 支持并发/轮次/可选 P95 门槛，结果 JSON 只写临时目录。PM 验收：`bash mvn-local.sh test` 195 用例全绿（117 domain + 78 api，含 PrometheusIntegrationTest），`bash -n scripts/loadtest.sh` 通过；起 fat jar 实测 `/actuator/prometheus` HTTP 200 且含 `http_server_requests_seconds_bucket`；`BASE_URL=http://localhost:18090 CONCURRENCY=20 ROUNDS=100 bash scripts/loadtest.sh` 实测 100/100 成功、错误率 0%、P50=18.383ms、P95=33.022ms、P99=124.823ms、吞吐 10.188req/s；另以 `MAX_P95_MS=1` 验证门槛失败退出 1。进程已清理。至此 W8 三单全部完成，B-1..B-6 全部关闭（Redis 按用户决定不做）。
 
+### W9 - 认证鉴权与部署可观测（进行中）
+
+> 用户决策（2026-12-23）：先做 W9-0 到 W9-3；本轮完成 W9-0 与 W9-1。
+
+- **W9-0 compose 回归验收（已完成，commit `07642e6`）**：将独立容器 `worknexus-mysql` 的数据卷（222.5MB）迁入 compose 项目 `worknexus` 的 `worknexus_mysql-data`，并把 `docker-compose.yml` mysql 端口对齐到 3307，使 `worknexus-mysql-1` 与 `worknexus-minio-1` 同属 `worknexus` 项目、`worknexus_default` 网络；删除多余的旧容器和备份卷；`scripts/demo.sh` 默认 `DB_CONTAINER` 同步改为 `worknexus-mysql-1`。PM 验收：`STORAGE_PROVIDER=minio` 起 fat jar 连 compose MySQL + MinIO 跑 `demo.sh` 输出 `DEMO OK`（下载字节一致 sizeBytes=36、快照读回、Agent EXCEPTION 补救、ACL 到期回收 403），MinIO `worknexus` 桶内确认有真实对象文件。
+- **W9-1 登录鉴权与 RBAC 落地（已完成，commit `31168a7`）**：V5 迁移给 `user` 加 `password_hash` 列（不含任何口令/哈希值）；JDK PBKDF2WithHmacSHA256 加盐哈希 + 常量时间比对；HMAC-SHA256 签名令牌（uid/username/exp）；`POST /api/auth/login`、`GET /api/auth/me`；`AuthFilter` 与 `RbacPolicy` 按 method+path 校验 `doc:read`/`doc:write`/`doc:distribute`/`task:write`/`user:manage`/`role:manage`，支持角色树继承与 DENIED 剔除，401/403 统一错误码 40100/40304；默认 `AUTH_ENABLED=false` 保证离线测试与 demo 零改动通过，启用后需令牌。`AuthIntegrationTest` 8 例。PM 验收：`bash mvn-local.sh test` 203 用例全绿（117 domain + 86 api），package BUILD SUCCESS；起 fat jar 设 `AUTH_ENABLED=true` 实测：无令牌 401/40100、错口令 401/40100、篡改令牌 401/40100、`boss`（CEO）登录 200 且 `/api/auth/me` 返回 7 权限、`staff` 访问 `/api/users` 403/40304、`boss` 通过 RBAC；V5 迁移在 dev 库执行成功；进程已清理。
+- **W9-2 部署可观测（待开工）**：fat jar 瘦身（模型权重外挂卷）、compose 加 Prometheus + Grafana + 告警规则。
+- **W9-3 性能深挖（待开工）**：20/50/100 并发梯度、Hikari 连接池与事务锁瓶颈定位、调优前后 P95/吞吐对比。
+
 ---
 
 ## 14. 测试策略
