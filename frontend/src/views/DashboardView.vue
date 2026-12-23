@@ -1,0 +1,567 @@
+<script setup>
+import { computed, onMounted, ref } from 'vue'
+import { RouterLink } from 'vue-router'
+import { get } from '../api/client'
+
+const loading = ref(true)
+const error = ref(null)
+const metrics = ref(null)
+const auditLogs = ref([])
+
+const quickLinks = [
+  { to: '/imports', title: '导入与流水线', desc: '上传文件、登记导入并跟踪处理步骤' },
+  { to: '/reviews', title: '人工复核', desc: '处理复核队列与 Agent 建议' },
+  { to: '/documents', title: '文档与 ACL', desc: '查看文档分享、下发与访问授权' },
+  { to: '/tasks', title: '任务书', desc: '发布任务书并跟踪进度回执' },
+]
+
+const PERCENT_KEYS = new Set(['successRate', 'reviewRate', 'agentClosureRate'])
+
+function formatCount(raw) {
+  if (raw === null || raw === undefined || raw === '') return '—'
+  const value = Number(raw)
+  if (!Number.isFinite(value)) return String(raw)
+  return value.toLocaleString('en-US')
+}
+
+function formatCost(raw) {
+  if (raw === null || raw === undefined || raw === '') return '—'
+  const value = Number(raw)
+  if (!Number.isFinite(value)) return String(raw)
+  const abs = Math.abs(value)
+  const digits = abs > 0 && abs < 1 ? 4 : 2
+  return value.toFixed(digits)
+}
+
+function formatDuration(raw) {
+  if (raw === null || raw === undefined || raw === '') return '—'
+  const value = Number(raw)
+  if (!Number.isFinite(value)) return String(raw)
+  return `${formatCount(value)} ms`
+}
+
+/**
+ * Backend ratios are 0-1; some deployments may report percentages directly.
+ * Values within [0, 1] are treated as ratios, others as already-percent.
+ */
+function formatPercent(raw) {
+  if (raw === null || raw === undefined || raw === '' || Number.isNaN(Number(raw))) {
+    return { text: '—', title: `原始值: ${raw === null || raw === undefined ? '无' : raw}` }
+  }
+  const value = Number(raw)
+  if (!Number.isFinite(value)) {
+    return { text: String(raw), title: `原始值: ${raw}` }
+  }
+  const isRatio = value >= 0 && value <= 1
+  const percent = isRatio ? value * 100 : value
+  return {
+    text: `${Number(percent.toFixed(2))}%`,
+    title: `原始值: ${raw}（${isRatio ? '0-1 比例' : '百分比'}）`,
+  }
+}
+
+const kpiDefs = [
+  { key: 'totalTasks', label: '任务总数', format: formatCount, sub: '已登记的处理任务' },
+  { key: 'successRate', label: '任务成功率', format: null, sub: '已完成任务 / 任务总数' },
+  { key: 'reviewCount', label: '复核任务数', format: formatCount, sub: '进入人工复核队列' },
+  { key: 'reviewRate', label: '复核率', format: null, sub: '复核任务 / 任务总数' },
+  { key: 'agentRunCount', label: 'Agent 运行次数', format: formatCount, sub: '累计 Agent 执行' },
+  { key: 'agentSuccessCount', label: 'Agent 成功次数', format: formatCount, sub: '状态为成功' },
+  { key: 'agentClosureRate', label: 'Agent 闭环率', format: null, sub: '成功运行 / 运行总数' },
+  { key: 'totalTokens', label: 'Token 总消耗', format: formatCount, sub: 'Agent 运行累计' },
+  { key: 'totalCost', label: '累计成本', format: formatCost, sub: 'Agent 运行成本合计' },
+  { key: 'p95DurationMs', label: 'P95 处理耗时', format: formatDuration, sub: '任务耗时第 95 百分位' },
+]
+
+const kpiCards = computed(() => {
+  const data = metrics.value || {}
+  return kpiDefs.map((def) => {
+    const raw = data[def.key]
+    if (PERCENT_KEYS.has(def.key)) {
+      const info = formatPercent(raw)
+      return {
+        key: def.key,
+        label: def.label,
+        sub: def.sub,
+        display: info.text,
+        title: info.title,
+      }
+    }
+    const missing = raw === null || raw === undefined || raw === ''
+    return {
+      key: def.key,
+      label: def.label,
+      sub: def.sub,
+      display: def.format(raw),
+      title: `原始值: ${missing ? '无' : raw}`,
+    }
+  })
+})
+
+const isEmpty = computed(() => {
+  if (!metrics.value || typeof metrics.value !== 'object') return true
+  return Object.keys(metrics.value).length === 0
+})
+
+function badgeClass(action) {
+  const value = String(action || '').toUpperCase()
+  if (/(DENIED|REJECT|FAIL|DELETE|REVOKE|ERROR)/.test(value)) return 'badge--danger'
+  if (/(CROSS_SCOPE|EXPIRE|WARN|DISABLE)/.test(value)) return 'badge--warning'
+  if (/(SUCCESS|CREATE|APPROVE|DONE|COMPLETE|UPLOAD|LOGIN)/.test(value)) return 'badge--success'
+  return 'badge--neutral'
+}
+
+function formatTarget(log) {
+  if (!log) return '—'
+  const type = log.targetType || ''
+  const id = log.targetId !== undefined && log.targetId !== null ? `#${log.targetId}` : ''
+  const text = `${type}${id}`
+  return text || '—'
+}
+
+function shortTrace(traceId) {
+  if (!traceId) return '—'
+  const text = String(traceId)
+  if (text.length <= 14) return text
+  return `${text.slice(0, 8)}...${text.slice(-4)}`
+}
+
+async function loadDashboard() {
+  loading.value = true
+  error.value = null
+  try {
+    const [metricsData, logs] = await Promise.all([
+      get('/metrics/efficiency'),
+      get('/audit-logs', { limit: 5 }),
+    ])
+    metrics.value = metricsData && typeof metricsData === 'object' ? metricsData : {}
+    auditLogs.value = Array.isArray(logs) ? logs.slice(0, 5) : []
+  } catch (cause) {
+    error.value = {
+      code: cause && cause.code !== undefined && cause.code !== null ? String(cause.code) : '',
+      message: (cause && cause.message) || '加载看板数据失败，请稍后重试',
+    }
+    metrics.value = null
+    auditLogs.value = []
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(loadDashboard)
+</script>
+
+<template>
+  <section class="dashboard-view">
+    <header class="dashboard-header">
+      <h1 class="dashboard-title">总览</h1>
+      <p class="dashboard-subtitle">提效看板与最近审计动态</p>
+    </header>
+
+    <div v-if="loading" class="state-panel card" role="status" aria-live="polite">
+      <span class="spinner" aria-hidden="true"></span>
+      <p class="state-title">正在加载看板数据...</p>
+    </div>
+
+    <div v-else-if="error" class="state-panel state-panel--error card" role="alert">
+      <p class="state-title">看板数据加载失败</p>
+      <p class="state-text">
+        <span v-if="error.code" class="state-code font-mono">{{ error.code }}</span>
+        {{ error.message }}
+      </p>
+      <button type="button" class="btn btn-primary retry-button" :disabled="loading" @click="loadDashboard">
+        重试
+      </button>
+    </div>
+
+    <div v-else-if="isEmpty" class="state-panel card">
+      <p class="state-title">暂无看板数据</p>
+      <p class="state-text">当前还没有可统计的任务或 Agent 运行记录。</p>
+      <button type="button" class="btn retry-button" @click="loadDashboard">刷新</button>
+    </div>
+
+    <template v-else>
+      <section class="kpi-section" aria-label="提效指标">
+        <div class="kpi-grid">
+          <article v-for="item in kpiCards" :key="item.key" class="card kpi-card">
+            <p class="kpi-label">{{ item.label }}</p>
+            <p class="kpi-value font-mono" :title="item.title">{{ item.display }}</p>
+            <p class="kpi-sub">{{ item.sub }}</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="audit-section card" aria-labelledby="recent-audit-title">
+        <header class="section-head">
+          <h2 id="recent-audit-title" class="section-title">最近审计</h2>
+          <RouterLink to="/audit" class="section-link">查看全部</RouterLink>
+        </header>
+
+        <p v-if="!auditLogs.length" class="audit-empty">暂无审计记录</p>
+
+        <div v-else class="table-scroll">
+          <table class="audit-table">
+            <thead>
+              <tr>
+                <th scope="col">ID</th>
+                <th scope="col">操作</th>
+                <th scope="col">操作人</th>
+                <th scope="col">对象</th>
+                <th scope="col">数据范围</th>
+                <th scope="col">用途</th>
+                <th scope="col">Trace</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="log in auditLogs" :key="log.id">
+                <td class="font-mono">{{ log.id ?? '—' }}</td>
+                <td>
+                  <span class="status-badge" :class="badgeClass(log.action)">
+                    {{ log.action || 'UNKNOWN' }}
+                  </span>
+                </td>
+                <td class="font-mono">{{ log.operatorId ?? '—' }}</td>
+                <td>{{ formatTarget(log) }}</td>
+                <td>{{ log.dataScope || '—' }}</td>
+                <td class="cell-clip" :title="log.purpose || ''">{{ log.purpose || '—' }}</td>
+                <td class="font-mono cell-clip" :title="log.traceId || ''">
+                  {{ shortTrace(log.traceId) }}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </template>
+
+    <section class="quick-section" aria-labelledby="quick-links-title">
+      <h2 id="quick-links-title" class="section-title">快捷入口</h2>
+      <div class="quick-grid">
+        <RouterLink v-for="link in quickLinks" :key="link.to" :to="link.to" class="card quick-card">
+          <span class="quick-card-title">{{ link.title }}</span>
+          <span class="quick-card-desc">{{ link.desc }}</span>
+          <span class="quick-card-arrow" aria-hidden="true">→</span>
+        </RouterLink>
+      </div>
+    </section>
+  </section>
+</template>
+
+<style scoped>
+.dashboard-view {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.dashboard-header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dashboard-title {
+  color: var(--color-text);
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.dashboard-subtitle {
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+
+.state-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 40px 24px;
+  text-align: center;
+}
+
+.state-panel--error {
+  border-color: rgba(220, 38, 38, 0.3);
+  background: #fff7f7;
+}
+
+.state-title {
+  color: var(--color-text);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.state-text {
+  max-width: 560px;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  word-break: break-word;
+}
+
+.state-code {
+  margin-right: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+  font-size: 12px;
+}
+
+.retry-button {
+  margin-top: 6px;
+}
+
+.spinner {
+  width: 22px;
+  height: 22px;
+  border: 2px solid var(--color-border);
+  border-top-color: var(--color-primary);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.kpi-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 18px;
+  min-width: 0;
+}
+
+.kpi-label {
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.kpi-value {
+  overflow: hidden;
+  color: var(--color-text);
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kpi-sub {
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+
+.section-title {
+  color: var(--color-text);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.section-link {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.section-link:hover {
+  text-decoration: underline;
+}
+
+.audit-section {
+  padding: 18px;
+}
+
+.audit-empty {
+  padding: 16px 0;
+  color: var(--color-text-muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.table-scroll {
+  overflow-x: auto;
+}
+
+.audit-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.audit-table th,
+.audit-table td {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--color-border);
+  text-align: left;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.audit-table th {
+  color: var(--color-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  background: var(--color-background);
+}
+
+.audit-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.audit-table tbody tr:hover {
+  background: #f8fafc;
+}
+
+.audit-table td {
+  color: var(--color-text-secondary);
+}
+
+.cell-clip {
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.status-badge {
+  display: inline-flex;
+  align-items: center;
+  max-width: 180px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.6;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.badge--neutral {
+  background: #f1f5f9;
+  color: var(--color-text-secondary);
+}
+
+.badge--success {
+  background: rgba(22, 163, 74, 0.12);
+  color: var(--color-success);
+}
+
+.badge--warning {
+  background: rgba(217, 119, 6, 0.12);
+  color: var(--color-warning);
+}
+
+.badge--danger {
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+
+.quick-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.quick-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.quick-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px 40px 16px 16px;
+  color: var(--color-text);
+  transition:
+    border-color var(--transition-base),
+    box-shadow var(--transition-base),
+    transform var(--transition-base);
+}
+
+.quick-card:hover {
+  border-color: var(--color-accent);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+  transform: translateY(-1px);
+}
+
+.quick-card:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.quick-card-title {
+  color: var(--color-text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.quick-card-desc {
+  color: var(--color-text-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.quick-card-arrow {
+  position: absolute;
+  top: 50%;
+  right: 16px;
+  color: var(--color-accent);
+  font-size: 16px;
+  transform: translateY(-50%);
+  transition: transform var(--transition-base);
+}
+
+.quick-card:hover .quick-card-arrow {
+  transform: translate(2px, -50%);
+}
+
+.font-mono {
+  font-family: var(--font-mono);
+}
+
+@media (max-width: 1023px) {
+  .kpi-grid,
+  .quick-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 639px) {
+  .kpi-grid,
+  .quick-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .kpi-value {
+    font-size: 22px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+  }
+}
+</style>

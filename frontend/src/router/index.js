@@ -1,25 +1,28 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import StubView from '../views/StubView.vue'
+import LoginView from '../views/LoginView.vue'
+import DashboardView from '../views/DashboardView.vue'
+import { authStore, initAuth } from '../stores/auth'
 
 const routes = [
   {
     path: '/login',
     name: 'login',
-    component: StubView,
+    component: LoginView,
     meta: {
       title: '登录',
       phase: 'W10-1',
-      note: '登录与演示模式页面将在 W10-1 实现，当前为 W10-0 前端骨架占位页。',
+      note: '账号口令登录（后端开启鉴权时）与演示模式本地预览。',
     },
   },
   {
     path: '/',
     name: 'dashboard',
-    component: StubView,
+    component: DashboardView,
     meta: {
       title: '总览',
       phase: 'W10-1',
-      note: '总览看板（效率 KPI 与后端健康状态）将在 W10-1 实现，当前为 W10-0 前端骨架占位页。',
+      note: '提效看板（效率 KPI）与最近审计记录。',
     },
   },
   {
@@ -110,6 +113,18 @@ const router = createRouter({
   scrollBehavior() {
     return { top: 0 }
   },
+})
+
+initAuth()
+
+router.beforeEach((to) => {
+  // /login is always reachable so users can sign in or enter demo mode.
+  if (to.path === '/login') return true
+  if (authStore.isAuthenticated || authStore.demoMode) return true
+  return {
+    path: '/login',
+    query: { redirect: to.fullPath },
+  }
 })
 
 router.afterEach((to) => {

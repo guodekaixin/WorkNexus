@@ -1,8 +1,23 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { authStore, logoutAction } from '../stores/auth'
 
 const route = useRoute()
+const router = useRouter()
+
+const displayName = computed(() => {
+  if (authStore.demoMode) return '演示模式'
+  return (authStore.user && authStore.user.username) || '未登录'
+})
+
+async function handleLogout() {
+  logoutAction()
+  // Let the auth-state watcher's session-expiry redirect settle first so the
+  // explicit logout navigation lands on /login without a redirect query.
+  await nextTick()
+  await router.replace('/login')
+}
 
 const navGroups = [
   {
@@ -180,6 +195,18 @@ onBeforeUnmount(() => {
         <div class="health" :class="`health--${health}`" role="status" aria-live="polite">
           <span class="health-dot" aria-hidden="true"></span>
           <span class="health-label">{{ healthLabel }}</span>
+        </div>
+
+        <div class="user-area">
+          <span class="user-name" :title="displayName">{{ displayName }}</span>
+          <button
+            type="button"
+            class="logout-button"
+            aria-label="退出登录"
+            @click="handleLogout"
+          >
+            退出
+          </button>
         </div>
       </header>
 
@@ -441,6 +468,58 @@ onBeforeUnmount(() => {
   background: var(--color-danger);
 }
 
+.user-area {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding-left: 12px;
+  border-left: 1px solid var(--color-border);
+}
+
+.user-name {
+  max-width: 160px;
+  overflow: hidden;
+  color: var(--color-text);
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.logout-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-card);
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  white-space: nowrap;
+  transition:
+    background-color var(--transition-base),
+    border-color var(--transition-base),
+    color var(--transition-base);
+}
+
+.logout-button:hover {
+  background: var(--color-danger-soft);
+  border-color: var(--color-danger);
+  color: var(--color-danger);
+}
+
+.logout-button:active {
+  background: var(--color-danger-soft);
+}
+
+.logout-button:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
 .main-content {
   flex: 1;
   width: 100%;
@@ -476,6 +555,10 @@ onBeforeUnmount(() => {
 
   .main-content {
     padding: 16px;
+  }
+
+  .user-name {
+    max-width: 88px;
   }
 
   .drawer-backdrop {
