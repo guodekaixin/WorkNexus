@@ -1,0 +1,120 @@
+import { createRouter, createWebHistory } from 'vue-router'
+import StubView from '../views/StubView.vue'
+
+const routes = [
+  {
+    path: '/login',
+    name: 'login',
+    component: StubView,
+    meta: {
+      title: '登录',
+      phase: 'W10-1',
+      note: '登录与演示模式页面将在 W10-1 实现，当前为 W10-0 前端骨架占位页。',
+    },
+  },
+  {
+    path: '/',
+    name: 'dashboard',
+    component: StubView,
+    meta: {
+      title: '总览',
+      phase: 'W10-1',
+      note: '总览看板（效率 KPI 与后端健康状态）将在 W10-1 实现，当前为 W10-0 前端骨架占位页。',
+    },
+  },
+  {
+    path: '/imports',
+    name: 'imports',
+    component: StubView,
+    meta: {
+      title: '导入与流水线',
+      phase: 'W10-2 / W10-3',
+      note: '文件上传、导入登记、流水线执行、SSE 进度与步骤快照将在 W10-2 至 W10-3 实现。',
+    },
+  },
+  {
+    path: '/reviews',
+    name: 'reviews',
+    component: StubView,
+    meta: {
+      title: '人工复核',
+      phase: 'W10-4',
+      note: '人工复核队列与改判 / 采纳 Agent 建议将在 W10-4 实现。',
+    },
+  },
+  {
+    path: '/documents',
+    name: 'documents',
+    component: StubView,
+    meta: {
+      title: '文档与 ACL',
+      phase: 'W10-5',
+      note: '文档分享、下发、接收、撤销与 ACL 到期回收将在 W10-5 实现。',
+    },
+  },
+  {
+    path: '/tasks',
+    name: 'tasks',
+    component: StubView,
+    meta: {
+      title: '任务书',
+      phase: 'W10-6',
+      note: '任务书模板、发布、进度更新、回执与周报将在 W10-6 实现。',
+    },
+  },
+  {
+    path: '/chat',
+    name: 'chat',
+    component: StubView,
+    meta: {
+      title: '会话',
+      phase: 'W10-7',
+      note: '会话消息、WebSocket 实时通知与 FILE 附件下载将在 W10-7 实现。',
+    },
+  },
+  {
+    path: '/audit',
+    name: 'audit',
+    component: StubView,
+    meta: {
+      title: '审计',
+      phase: 'W10-8',
+      note: '审计日志查询与跨范围读取登记将在 W10-8 实现。',
+    },
+  },
+  {
+    path: '/eval',
+    name: 'eval',
+    component: StubView,
+    meta: {
+      title: '评测',
+      phase: 'W10-8',
+      note: '评测跑批与结果查看将在 W10-8 实现。',
+    },
+  },
+  {
+    path: '/agent',
+    name: 'agent',
+    component: StubView,
+    meta: {
+      title: 'Agent 与 MCP',
+      phase: 'W10-9',
+      note: 'MCP 控制台（tools/list、tools/call）将在 W10-9 实现。',
+    },
+  },
+]
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes,
+  scrollBehavior() {
+    return { top: 0 }
+  },
+})
+
+router.afterEach((to) => {
+  const title = to.meta && to.meta.title
+  document.title = title ? `${title} · WorkNexus 控制台` : 'WorkNexus 控制台'
+})
+
+export default router
