@@ -3,6 +3,7 @@ import StubView from '../views/StubView.vue'
 import ImportsView from '../views/ImportsView.vue'
 import ReviewsView from '../views/ReviewsView.vue'
 import DocumentsView from '../views/DocumentsView.vue'
+import TasksView from '../views/TasksView.vue'
 import LoginView from '../views/LoginView.vue'
 import DashboardView from '../views/DashboardView.vue'
 import { authStore, initAuth } from '../stores/auth'
@@ -61,11 +62,11 @@ const routes = [
   {
     path: '/tasks',
     name: 'tasks',
-    component: StubView,
+    component: TasksView,
     meta: {
       title: '任务书',
       phase: 'W10-6',
-      note: '任务书模板、发布、进度更新、回执与周报将在 W10-6 实现。',
+      note: '任务书模板、创建与发布、进度更新、回执提交、汇总与周报导出已实现。',
     },
   },
   {
