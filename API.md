@@ -202,3 +202,39 @@ JSON-RPC 2.0 子集，统一入口：`POST /mcp`，请求体包含 `jsonrpc`、`
 | 403 | `code="40303"`，`message="禁止下级向上级下发文档"` | 下发方向校验拒绝 | `POST /api/documents/{id}/distribute` 源用户为目标用户的下级（组织树或角色树判定），同时写入 `DISTRIBUTE_DIRECTION_DENIED` 审计 |
 | 409 | `{"message": "回归阻断：..."}` | 评测回归阻断 | `POST /api/eval/runs` 本次保真度低于最新基线超过容差 0.02，事务回滚 |
 | 400 | `code="40001"`，`message=...` | 参数错误 | JSON 非法、必填字段缺失、枚举/范围非法（如 `itemsJson`/`attachmentsJson` 非 JSON 数组、`progress` 超出 0-100、无效 `mode`/`status`、`expiresAt` 格式错误等）；`POST /api/audit-logs/cross-scope-read` 的参数错误返回 `{"error": "..."}` |
+
+## 12. 登录鉴权与 RBAC（W9-1）
+
+默认关闭（`worknexus.auth.enabled=${AUTH_ENABLED:false}`），关闭时所有接口与既有行为保持不变；设置 `AUTH_ENABLED=true` 后完整生效。
+
+配置项（`application.yml` 的 `worknexus.auth.*`）：
+
+| 配置 | 默认 | 说明 |
+| --- | --- | --- |
+| `enabled` | `false` | 是否启用鉴权过滤器与 RBAC |
+| `secret` | 空 | 令牌 HMAC-SHA256 签名密钥；启用且为空时启动生成进程内随机密钥并打印 WARN（重启后旧令牌失效） |
+| `token-ttl-ms` | `7200000` | 令牌有效期（毫秒） |
+| `bootstrap-password` | 空 | 仅开发便利：非空时启动为 `password_hash IS NULL` 的 `ACTIVE` 用户写入该口令的 PBKDF2 哈希；仓库不保存任何口令 |
+
+### 登录 / 当前用户
+
+| 方法 | 路径 | 请求体 | 说明 |
+| --- | --- | --- | --- |
+| POST | `/api/auth/login` | `{username, password}` | 校验 `user.status=ACTIVE` 与 `password_hash`（PBKDF2WithHmacSHA256，格式 `pbkdf2_sha256$iterations$saltB64$hashB64`）；返回 `{token, userId, username, roles, permissions, expiresAt}`（`expiresAt` 为毫秒时间戳）；口令错误/用户不存在/禁用返回 401 `{"code":"40100","message":"用户名或口令错误"}` |
+| GET | `/api/auth/me` | 无 | 需 `Authorization: Bearer <token>`；返回 `{userId, username, roles, permissions}` |
+
+令牌格式：`base64url(payload).base64url(HMAC-SHA256(payload))`，payload 为 JSON `{uid, username, exp}`（`exp` 毫秒），常量时间比对签名；无效/过期/篡改返回 401 `{"code":"40100","message":"未登录或令牌无效"}`。
+
+### RBAC 与过滤器
+
+启用后 `AuthFilter` 放行 `POST /api/auth/login`、`/actuator/**`、`/mcp`（及非 `/api/**` 路径）；其余 `/api/**` 需有效 Bearer 令牌，解析出的 `userId` 写入 `CurrentUser` ThreadLocal 并在过滤器 `finally` 清理。权限解析从 `user_role` 取角色，沿 `role.parent_id` 向上继承：无自身显式授权（非 `DENIED`）的角色继承最近父角色权限；链上任意角色 `grant_type=DENIED` 的权限码一律剔除。
+
+| 所需权限 | method + path |
+| --- | --- |
+| `doc:read` | GET `/api/documents/**`、`/api/imports/**`、`/api/pipeline/**`、`/api/tasks/**`、`/api/chat/**`、`/api/audit/**`、`/api/audit-logs/**`、`/api/eval/**`、`/api/metrics/**`、`/api/files/**`、`/api/distributions/**` |
+| `doc:write` | POST/PUT/DELETE `/api/imports/**`、`/api/pipeline/**`、`/api/files/**`、`/api/documents/**`、`/api/classify/**`、`/api/smart-classify/**` |
+| `doc:distribute` | POST `/api/distribution/**`、`/api/distributions/**`、`/api/documents/**/share`、`/api/documents/**/distribute` |
+| `task:write` | POST/PUT `/api/tasks/**`、`/api/reviews/**` |
+| `user:manage` / `role:manage` | `/api/users/**` 或 `/api/user/**` / `/api/roles/**` 或 `/api/role/**`（管理端点保留映射） |
+
+已认证但缺少所需权限返回 403 `{"code":"40304","message":"权限不足"}`。

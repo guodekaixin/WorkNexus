@@ -25,7 +25,7 @@ worknexus-api ──> worknexus-eval ──> worknexus-pipeline ──> worknexu
 
 - Spring Boot 4.2.0（Java 25）
 - MySQL 8.4
-- Flyway（`V1__init.sql`、`V2__seed_ceo.sql`、`V3__document_acl.sql`）
+- Flyway（`V1__init.sql`、`V2__seed_ceo.sql`、`V3__document_acl.sql`、`V4__file_asset_object_key.sql`、`V5__user_password_hash.sql`）
 - Spring `JdbcTemplate`
 - Spring WebSocket（`/ws/notify`）
 - MCP Server（JSON-RPC 2.0 子集，`POST /mcp`）
@@ -85,6 +85,16 @@ compose 启动五个服务：
 | `MINIO_ROOT_PASSWORD` | MinIO 口令 | |
 | `VECTOR_PROVIDER` | 向量服务实现：`stub`（离线默认）或 `qdrant` | |
 | `QDRANT_URL` | Qdrant REST 地址（compose 内为 `http://qdrant:6333`，本机默认 `http://localhost:6333`） | |
+| `AUTH_ENABLED` | 是否启用登录鉴权与 RBAC（默认 `false`，离线测试与 demo 零改动） | |
+| `AUTH_SECRET` | 令牌 HMAC-SHA256 签名密钥（启用且为空时启动生成进程内随机密钥并打 WARN） | |
+| `AUTH_BOOTSTRAP_PASSWORD` | 仅开发便利：非空时启动为 `password_hash IS NULL` 的 ACTIVE 用户写入该口令哈希，勿写入仓库 | |
+
+### 登录鉴权与 RBAC（W9-1）
+
+- 默认 `AUTH_ENABLED=false`，登录鉴权与 RBAC 过滤器直接放行，既有测试与演示脚本零改动。
+- 设置 `AUTH_ENABLED=true` 后：`POST /api/auth/login`（`{username, password}`）校验 PBKDF2 口令并签发 HMAC-SHA256 令牌；`GET /api/auth/me` 需 `Authorization: Bearer <token>`；其余 `/api/**` 按角色权限映射鉴权（`/actuator/**`、`/mcp` 放行）。
+- 口令哈希使用 JDK `PBKDF2WithHmacSHA256`，格式 `pbkdf2_sha256$iterations$saltB64$hashB64`，仓库不保存任何口令或哈希值；`V5__user_password_hash.sql` 仅新增 `user.password_hash` 列。
+- 权限来源 `user_role -> role -> role_permission`，支持 `role.parent_id` 继承并在链上尊重 `grant_type=DENIED`。
 
 ## 四条演示主线
 

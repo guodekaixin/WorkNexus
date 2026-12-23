@@ -53,3 +53,8 @@ worknexus:
     secret-key: ${MINIO_ROOT_PASSWORD:}
     bucket: ${MINIO_BUCKET:worknexus}
     max-file-size: ${STORAGE_MAX_FILE_SIZE:209715200}
+  auth:
+    enabled: ${AUTH_ENABLED:false}
+    secret: ${AUTH_SECRET:}
+    token-ttl-ms: 7200000
+    bootstrap-password: ${AUTH_BOOTSTRAP_PASSWORD:}
