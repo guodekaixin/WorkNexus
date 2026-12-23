@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import StubView from '../views/StubView.vue'
 import ImportsView from '../views/ImportsView.vue'
+import ReviewsView from '../views/ReviewsView.vue'
 import LoginView from '../views/LoginView.vue'
 import DashboardView from '../views/DashboardView.vue'
 import { authStore, initAuth } from '../stores/auth'
@@ -39,11 +40,11 @@ const routes = [
   {
     path: '/reviews',
     name: 'reviews',
-    component: StubView,
+    component: ReviewsView,
     meta: {
       title: '人工复核',
       phase: 'W10-4',
-      note: '人工复核队列与改判 / 采纳 Agent 建议将在 W10-4 实现。',
+      note: '人工复核队列、改判与采纳 Agent 建议已实现。',
     },
   },
   {
