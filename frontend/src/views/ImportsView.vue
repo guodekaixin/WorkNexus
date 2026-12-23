@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { createImport, getFileUrl, uploadFile } from '../api/imports'
 import {
   getStepSnapshot,
@@ -21,6 +21,9 @@ const urlLoading = ref({})
 
 const importSource = ref('UPLOAD_DOC')
 const selectedAssetId = ref('')
+const importFileName = ref('')
+const importMime = ref('')
+const importSizeBytes = ref('')
 const importWorkspaceId = ref(1)
 const operatorId = ref('')
 const importMode = ref('FULL_PIPELINE')
@@ -173,6 +176,26 @@ const selectedAsset = computed(() =>
   uploadedAssets.value.find((item) => String(item.fileAssetId) === String(selectedAssetId.value)) || null,
 )
 
+const latestUploadedAsset = computed(() => uploadedAssets.value[0] || null)
+
+function applyAssetToImportForm(asset) {
+  if (!asset) {
+    importFileName.value = ''
+    importMime.value = ''
+    importSizeBytes.value = ''
+    return
+  }
+  importFileName.value = asset.fileName || ''
+  importMime.value = asset.mime || ''
+  importSizeBytes.value =
+    asset.sizeBytes === undefined || asset.sizeBytes === null ? '' : String(asset.sizeBytes)
+}
+
+watch(selectedAssetId, (value) => {
+  const matched = uploadedAssets.value.find((item) => String(item.fileAssetId) === String(value))
+  applyAssetToImportForm(matched)
+})
+
 function formatBytes(raw) {
   const value = Number(raw)
   if (!Number.isFinite(value) || value < 0) return '—'
@@ -221,6 +244,7 @@ async function handleUpload() {
     )]
     if (!selectedAssetId.value || importSource.value === 'UPLOAD_DOC') {
       selectedAssetId.value = String(result.fileAssetId)
+      applyAssetToImportForm(result)
     }
     syncWorkspaceDefaults()
   } catch (cause) {
@@ -246,6 +270,7 @@ async function handleGetUrl(asset) {
 function pickAsset(asset) {
   importSource.value = 'UPLOAD_DOC'
   selectedAssetId.value = String(asset.fileAssetId)
+  applyAssetToImportForm(asset)
   syncWorkspaceDefaults()
 }
 
@@ -254,26 +279,60 @@ async function handleImport() {
   importError.value = null
   importResult.value = null
 
+  const workspace = Number(importWorkspaceId.value)
+  if (!Number.isInteger(workspace) || workspace <= 0) {
+    importError.value = { code: 'VALIDATION', message: '请填写有效的工作区 ID' }
+    return
+  }
+  let operator = null
+  if (operatorId.value !== '') {
+    operator = Number(operatorId.value)
+    if (!Number.isInteger(operator) || operator <= 0) {
+      importError.value = { code: 'VALIDATION', message: '操作人 ID 必须为正整数或留空' }
+      return
+    }
+  }
+
   const body = {
-    workspaceId: Number(importWorkspaceId.value),
-    operatorId: operatorId.value === '' ? null : Number(operatorId.value),
+    workspaceId: workspace,
+    operatorId: operator,
     importMode: importMode.value,
     sourceType: importSource.value,
     traceId: traceId.value.trim() || undefined,
   }
 
   if (importSource.value === 'UPLOAD_DOC') {
-    if (!selectedAsset.value) {
-      importError.value = { code: 'VALIDATION', message: '请选择已上传的文件或先上传一个文件' }
+    const assetId = Number(selectedAssetId.value)
+    if (!Number.isInteger(assetId) || assetId <= 0) {
+      importError.value = { code: 'VALIDATION', message: '请选择已上传文件或填写有效的 fileAssetId' }
       return
     }
-    body.fileAssetId = selectedAsset.value.fileAssetId
-    body.fileName = selectedAsset.value.fileName
-    body.mime = selectedAsset.value.mime
-    body.sizeBytes = selectedAsset.value.sizeBytes
+    if (selectedAsset.value && selectedAsset.value.fileAssetId === assetId) {
+      applyAssetToImportForm(selectedAsset.value)
+    }
+    const fileName = String(importFileName.value || '').trim()
+    const mime = String(importMime.value || '').trim()
+    const sizeBytes = Number(importSizeBytes.value)
+    if (!fileName) {
+      importError.value = { code: 'VALIDATION', message: '请填写 fileName' }
+      return
+    }
+    if (!mime) {
+      importError.value = { code: 'VALIDATION', message: '请填写 mime' }
+      return
+    }
+    if (!Number.isInteger(sizeBytes) || sizeBytes < 0) {
+      importError.value = { code: 'VALIDATION', message: '请填写有效的 sizeBytes（非负整数）' }
+      return
+    }
+    body.fileAssetId = assetId
+    body.fileName = fileName
+    body.mime = mime
+    body.sizeBytes = sizeBytes
+    body.payloadJson = '{}'
   } else {
     try {
-      const parsed = JSON.parse(payloadJson.value || '{}')
+      const parsed = JSON.parse((payloadJson.value || '').trim() || '{}')
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
         throw new Error('JSON 顶层必须是对象')
       }
@@ -284,7 +343,7 @@ async function handleImport() {
     }
     body.fileName = `结构化导入-${Date.now()}.json`
     body.mime = 'application/json'
-    body.sizeBytes = body.payloadJson.length
+    body.sizeBytes = new TextEncoder().encode(body.payloadJson).length
   }
 
   submitting.value = true
@@ -367,41 +426,97 @@ async function handleImport() {
         <div class="assets-section">
           <h3 class="sub-title">本次上传记录</h3>
           <p v-if="!uploadedAssets.length" class="empty-hint">尚未上传文件，当前会话上传结果会显示在这里。</p>
-          <div v-else class="table-scroll">
-            <table class="dense-table">
-              <thead>
-                <tr>
-                  <th scope="col">ID</th>
-                  <th scope="col">文件名</th>
-                  <th scope="col">大小</th>
-                  <th scope="col">MIME</th>
-                  <th scope="col">操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="asset in uploadedAssets" :key="asset.fileAssetId" :class="{ 'row-selected': String(asset.fileAssetId) === selectedAssetId }">
-                  <td class="font-mono">{{ asset.fileAssetId }}</td>
-                  <td>{{ asset.fileName }}</td>
-                  <td class="font-mono">{{ formatBytes(asset.sizeBytes) }}</td>
-                  <td class="font-mono">{{ asset.mime || '—' }}</td>
-                  <td class="row-actions">
-                    <button type="button" class="link-button" @click="pickAsset(asset)">选用</button>
-                    <button type="button" class="link-button" :disabled="urlLoading[asset.fileAssetId]" @click="handleGetUrl(asset)">
-                      {{ urlLoading[asset.fileAssetId] ? '获取中...' : '下载链接' }}
-                    </button>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-            <div v-for="asset in uploadedAssets" :key="`url-${asset.fileAssetId}`">
-              <p v-if="urlResults[asset.fileAssetId]" class="url-result">
-                预签名链接（{{ urlResults[asset.fileAssetId].expiresSeconds }} 秒）：
-                <a :href="urlResults[asset.fileAssetId].url" target="_blank" rel="noopener noreferrer">
-                  打开下载
-                </a>
-              </p>
+          <template v-else>
+            <div v-if="latestUploadedAsset" class="upload-meta">
+              <div class="upload-meta-head">
+                <h4 class="meta-title">最近上传元数据</h4>
+                <button
+                  type="button"
+                  class="link-button"
+                  :disabled="urlLoading[latestUploadedAsset.fileAssetId]"
+                  :aria-label="`获取下载链接 ${latestUploadedAsset.fileName}`"
+                  @click="handleGetUrl(latestUploadedAsset)"
+                >
+                  {{ urlLoading[latestUploadedAsset.fileAssetId] ? '获取中...' : '获取下载链接' }}
+                </button>
+              </div>
+              <dl class="meta-grid">
+                <div class="meta-item">
+                  <dt>fileAssetId</dt>
+                  <dd class="font-mono">{{ latestUploadedAsset.fileAssetId }}</dd>
+                </div>
+                <div class="meta-item">
+                  <dt>fileName</dt>
+                  <dd>{{ latestUploadedAsset.fileName }}</dd>
+                </div>
+                <div class="meta-item">
+                  <dt>mime</dt>
+                  <dd class="font-mono">{{ latestUploadedAsset.mime || '—' }}</dd>
+                </div>
+                <div class="meta-item">
+                  <dt>sizeBytes</dt>
+                  <dd class="font-mono">{{ latestUploadedAsset.sizeBytes }}（{{ formatBytes(latestUploadedAsset.sizeBytes) }}）</dd>
+                </div>
+                <div class="meta-item meta-item--wide">
+                  <dt>objectKey</dt>
+                  <dd class="font-mono">{{ latestUploadedAsset.objectKey || '—' }}</dd>
+                </div>
+                <div class="meta-item">
+                  <dt>bucket</dt>
+                  <dd class="font-mono">{{ latestUploadedAsset.bucket || '—' }}</dd>
+                </div>
+              </dl>
             </div>
-          </div>
+
+            <div class="table-scroll">
+              <table class="dense-table">
+                <thead>
+                  <tr>
+                    <th scope="col">ID</th>
+                    <th scope="col">文件名</th>
+                    <th scope="col">大小</th>
+                    <th scope="col">MIME</th>
+                    <th scope="col">objectKey</th>
+                    <th scope="col">bucket</th>
+                    <th scope="col">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="asset in uploadedAssets" :key="asset.fileAssetId" :class="{ 'row-selected': String(asset.fileAssetId) === selectedAssetId }">
+                    <td class="font-mono">{{ asset.fileAssetId }}</td>
+                    <td>{{ asset.fileName }}</td>
+                    <td class="font-mono">{{ formatBytes(asset.sizeBytes) }}</td>
+                    <td class="font-mono">{{ asset.mime || '—' }}</td>
+                    <td class="font-mono cell-ellipsis" :title="asset.objectKey">{{ asset.objectKey || '—' }}</td>
+                    <td class="font-mono">{{ asset.bucket || '—' }}</td>
+                    <td class="row-actions">
+                      <button type="button" class="link-button" :aria-label="`选用文件 ${asset.fileName}`" @click="pickAsset(asset)">选用</button>
+                      <button
+                        type="button"
+                        class="link-button"
+                        :disabled="urlLoading[asset.fileAssetId]"
+                        :aria-label="`获取下载链接 ${asset.fileName}`"
+                        @click="handleGetUrl(asset)"
+                      >
+                        {{ urlLoading[asset.fileAssetId] ? '获取中...' : '获取下载链接' }}
+                      </button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div v-for="asset in uploadedAssets" :key="`url-${asset.fileAssetId}`">
+              <div v-if="urlResults[asset.fileAssetId]" class="url-result">
+                <div class="url-head">
+                  <span>#{{ asset.fileAssetId }} 预签名链接（{{ urlResults[asset.fileAssetId].expiresSeconds }} 秒有效）：</span>
+                  <a :href="urlResults[asset.fileAssetId].url" target="_blank" rel="noopener noreferrer">
+                    打开下载链接
+                  </a>
+                </div>
+                <code class="url-text font-mono">{{ urlResults[asset.fileAssetId].url }}</code>
+              </div>
+            </div>
+          </template>
         </div>
       </section>
 
@@ -415,8 +530,13 @@ async function handleImport() {
         </div>
 
         <div v-if="importResult" class="success-banner" role="status">
-          导入成功：documentId=<span class="font-mono">{{ importResult.documentId ?? 'null' }}</span>，
-          dataRecordId=<span class="font-mono">{{ importResult.dataRecordId ?? 'null' }}</span>
+          <div class="success-body">
+            <p>
+              导入成功：documentId=<span class="font-mono">{{ importResult.documentId ?? 'null' }}</span>，
+              dataRecordId=<span class="font-mono">{{ importResult.dataRecordId ?? 'null' }}</span>
+            </p>
+            <p class="success-note">流水线执行、SSE 进度与步骤快照由 W10-3 提供（见本页下方）。</p>
+          </div>
         </div>
 
         <form class="stack-form" @submit.prevent="handleImport">
@@ -443,7 +563,7 @@ async function handleImport() {
             <p v-if="selectedAsset" class="form-hint">
               将复用 fileName={{ selectedAsset.fileName }}、mime={{ selectedAsset.mime }}、sizeBytes={{ selectedAsset.sizeBytes }}
             </p>
-            <p v-else class="form-hint">上传文件后会自动加入此列表，也可直接填写下方 fileAssetId。</p>
+            <p v-else class="form-hint">上传文件后会自动加入此列表，也可直接填写下方 fileAssetId 与文件元数据。</p>
             <input
               v-model="selectedAssetId"
               class="field-input field-input--spaced"
@@ -452,6 +572,41 @@ async function handleImport() {
               placeholder="或直接输入 fileAssetId"
               aria-label="直接输入 fileAssetId"
             />
+            <div class="field-row field-row--spaced">
+              <div class="field">
+                <label class="field-label" for="import-file-name">fileName</label>
+                <input
+                  id="import-file-name"
+                  v-model="importFileName"
+                  class="field-input"
+                  type="text"
+                  required
+                />
+              </div>
+              <div class="field">
+                <label class="field-label" for="import-mime">mime</label>
+                <input
+                  id="import-mime"
+                  v-model="importMime"
+                  class="field-input"
+                  type="text"
+                  required
+                />
+              </div>
+            </div>
+            <div class="field">
+              <label class="field-label" for="import-size-bytes">sizeBytes</label>
+              <input
+                id="import-size-bytes"
+                v-model="importSizeBytes"
+                class="field-input"
+                type="number"
+                min="0"
+                step="1"
+                required
+              />
+              <p class="form-hint">选择已上传文件时自动回填 fileName / mime / sizeBytes；直接输入 fileAssetId 且未匹配上传记录时可手动填写。</p>
+            </div>
           </div>
 
           <div v-else class="field">
@@ -463,6 +618,7 @@ async function handleImport() {
               rows="5"
               placeholder='{"title":"示例周报","content":"..."}'
             ></textarea>
+            <p class="form-hint">仅接受 JSON 对象；留空按 {} 提交。</p>
           </div>
 
           <div class="field-row">
@@ -694,6 +850,17 @@ async function handleImport() {
   color: var(--color-success);
 }
 
+.success-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.success-note {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+
 .error-code {
   flex-shrink: 0;
   padding: 1px 6px;
@@ -720,6 +887,10 @@ async function handleImport() {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
+}
+
+.field-row--spaced {
+  margin-top: 8px;
 }
 
 .field-label {
@@ -785,6 +956,10 @@ async function handleImport() {
   cursor: pointer;
 }
 
+.radio-label input {
+  accent-color: var(--color-primary);
+}
+
 .form-actions {
   display: flex;
   flex-wrap: wrap;
@@ -798,6 +973,59 @@ async function handleImport() {
   gap: 8px;
   padding-top: 4px;
   border-top: 1px solid var(--color-border);
+}
+
+.upload-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background);
+}
+
+.upload-meta-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.meta-title {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.meta-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 12px;
+  margin: 0;
+}
+
+.meta-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.meta-item--wide {
+  grid-column: 1 / -1;
+}
+
+.meta-item dt {
+  color: var(--color-text-muted);
+  font-size: 11px;
+}
+
+.meta-item dd {
+  margin: 0;
+  color: var(--color-text);
+  font-size: 12px;
+  word-break: break-all;
 }
 
 .table-scroll {
@@ -829,6 +1057,12 @@ async function handleImport() {
   background: #f8fafc;
 }
 
+.cell-ellipsis {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .dense-table tr.row-selected {
   background: var(--color-accent-soft);
 }
@@ -856,6 +1090,12 @@ async function handleImport() {
   cursor: not-allowed;
 }
 
+.link-button:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+  border-radius: 3px;
+}
+
 .url-result {
   margin-top: 6px;
   padding: 6px 8px;
@@ -863,6 +1103,27 @@ async function handleImport() {
   background: var(--color-background);
   color: var(--color-text-secondary);
   font-size: 12px;
+  word-break: break-all;
+}
+
+.url-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.url-text {
+  display: block;
+  margin-top: 4px;
+  padding: 4px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  background: var(--color-card);
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  white-space: normal;
   word-break: break-all;
 }
 
