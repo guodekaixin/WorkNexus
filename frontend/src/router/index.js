@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import StubView from '../views/StubView.vue'
+import ImportsView from '../views/ImportsView.vue'
 import LoginView from '../views/LoginView.vue'
 import DashboardView from '../views/DashboardView.vue'
 import { authStore, initAuth } from '../stores/auth'
@@ -28,11 +29,11 @@ const routes = [
   {
     path: '/imports',
     name: 'imports',
-    component: StubView,
+    component: ImportsView,
     meta: {
       title: '导入与流水线',
       phase: 'W10-2 / W10-3',
-      note: '文件上传、导入登记、流水线执行、SSE 进度与步骤快照将在 W10-2 至 W10-3 实现。',
+      note: '文件上传与导入登记已在 W10-2 实现；流水线执行、SSE 进度与快照将在 W10-3 实现。',
     },
   },
   {
