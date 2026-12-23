@@ -4,13 +4,13 @@
 #   bash scripts/demo.sh
 # 可选环境变量：
 #   BASE_URL            应用地址，默认 http://localhost:8080
-#   DB_CONTAINER        MySQL 容器名，默认 worknexus-mysql
+#   DB_CONTAINER        MySQL 容器名，默认 worknexus-mysql-1（compose 项目 worknexus）
 #   DB_PASSWORD         MySQL root 口令；未设置时从仓库根 .env 的 DB_PASSWORD= 读取
 #   DEMO_SKIP_FIXTURE   设为 1 时跳过演示数据 fixture 导入
 set -euo pipefail
 
 BASE_URL="${BASE_URL:-http://localhost:8080}"
-DB_CONTAINER="${DB_CONTAINER:-worknexus-mysql}"
+DB_CONTAINER="${DB_CONTAINER:-worknexus-mysql-1}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
