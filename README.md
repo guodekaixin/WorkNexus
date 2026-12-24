@@ -57,13 +57,12 @@ cd worknexus-api && bash ../mvn-local.sh spring-boot:run
 docker compose up -d --build
 ```
 
-compose 启动七个服务：
+compose 启动六个服务：
 
 | 服务 | 端口映射 |
 | --- | --- |
 | `app` | `8081:8080`（容器内 8080，宿主机 8081） |
 | `mysql` | `3308:3306` |
-| `redis` | `6380:6379` |
 | `minio` | `9000:9000`、`9001:9001` |
 | `qdrant` | `6333:6333`、`6334:6334` |
 | `prometheus` | `9090:9090` |
@@ -258,7 +257,7 @@ WorkNexus/
 ├── pom.xml                     # Maven 聚合工程
 ├── mvn-local.sh                # 本地 Maven 启动脚本（加载 .env）
 ├── Dockerfile                  # 应用镜像
-├── docker-compose.yml          # app / mysql / redis / minio / qdrant / prometheus / grafana 七服务
+├── docker-compose.yml          # app / mysql / minio / qdrant / prometheus / grafana 六服务
 ├── monitoring/
 │   ├── prometheus.yml          # 抓取 app:8080/actuator/prometheus（15s）
 │   ├── alerts.yml              # WorknexusDown / HighHttp5xxRate / HighP95Latency
