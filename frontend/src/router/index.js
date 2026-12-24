@@ -5,6 +5,8 @@ import ReviewsView from '../views/ReviewsView.vue'
 import DocumentsView from '../views/DocumentsView.vue'
 import TasksView from '../views/TasksView.vue'
 import ChatView from '../views/ChatView.vue'
+import AuditView from '../views/AuditView.vue'
+import EvalView from '../views/EvalView.vue'
 import LoginView from '../views/LoginView.vue'
 import DashboardView from '../views/DashboardView.vue'
 import { authStore, initAuth } from '../stores/auth'
@@ -83,21 +85,21 @@ const routes = [
   {
     path: '/audit',
     name: 'audit',
-    component: StubView,
+    component: AuditView,
     meta: {
       title: '审计',
       phase: 'W10-8',
-      note: '审计日志查询与跨范围读取登记将在 W10-8 实现。',
+      note: '审计日志查询与跨范围读取登记已实现。',
     },
   },
   {
     path: '/eval',
     name: 'eval',
-    component: StubView,
+    component: EvalView,
     meta: {
       title: '评测',
       phase: 'W10-8',
-      note: '评测跑批与结果查看将在 W10-8 实现。',
+      note: '评测跑批与指标结果查看已实现。',
     },
   },
   {
