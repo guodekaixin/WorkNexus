@@ -167,6 +167,20 @@ class McpIntegrationTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void shouldRejectSubmitImportWithoutFileName() {
+        Map<String, Object> arguments = new LinkedHashMap<>();
+        arguments.put("workspaceId", 100);
+        arguments.put("operatorId", 200);
+        arguments.put("sizeBytes", 10);
+
+        Map<String, Object> result = callTool("submit_import", arguments);
+
+        assertEquals(Boolean.TRUE, result.get("isError"));
+        assertTrue(extractText(result).contains("fileName is required"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void shouldQueryDocumentsByKeyword() {
         importTraceId = "mcp-test-" + UUID.randomUUID().toString().replace("-", "");
         Map<String, Object> importArgs = new LinkedHashMap<>();

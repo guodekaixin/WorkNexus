@@ -31,6 +31,7 @@ worknexus-api ──> worknexus-eval ──> worknexus-pipeline ──> worknexu
 - MCP Server（JSON-RPC 2.0 子集，`POST /mcp`）
 - 向量检索：Qdrant v1.20.2 + 本地 BGE-small-zh（512 维）
 - Maven 多模块构建
+- 前端控制台：Vue 3.5 + Vite 6 + vue-router 4（JavaScript，`<script setup>`，不引重量级 UI 库）
 
 ## 快速开始
 
@@ -69,6 +70,45 @@ compose 启动七个服务：
 | `grafana` | `3000:3000` |
 
 注意：compose 需要 `.env` 中的 `MYSQL_ROOT_PASSWORD` 与 `GRAFANA_ADMIN_PASSWORD`（缺失会直接报错退出）；`app` 会使用前者作为数据库口令。容器内应用地址为 `http://localhost:8081`。`app:8081` 默认使用 compose 内的 MinIO 对象存储。`VECTOR_PROVIDER` 默认 `stub`，现有 compose 演示不依赖 Qdrant；需要向量检索时设置 `VECTOR_PROVIDER=qdrant`。模型权重由镜像 slim 阶段从 fat jar 解出并随 `model-data` 卷挂到 `/app/models`，应用通过 `VECTOR_MODEL_PATH=/app/models/bge-small-zh` 从外挂目录加载（容器内 `/app/models/bge-small-zh` 缺少文件时入口脚本会从镜像内 `/app/models-baked` 复制）。
+
+### C. 前端控制台（`frontend/`）
+
+浏览器控制台把后端能力做成可操作页面：Vue 3.5 + Vite 6 + vue-router 4，JavaScript `<script setup>`，不引重量级 UI 库；表单与表格组件用 CSS 变量落地 StyleKit `corporate-clean` 色板，骨架为 `dashboard-layout`（深色侧栏 + 顶栏 + 健康状态）。Vite 开发服务器把 `/api`、`/mcp`、`/actuator`、`/ws` 代理到后端，默认 `http://localhost:18090`，可用 `WORKNEXUS_BACKEND_URL` 覆盖。
+
+```bash
+# 1. 安装依赖（Node 24 开发验证；node_modules 与 dist 不入仓）
+cd frontend && npm install
+
+# 2. 启动开发服务器（默认 http://localhost:5173，代理到 http://localhost:18090）
+npm run dev -- --port 5173
+
+# 后端不在 18090 时指定代理目标（例如本地 8080 或 compose 的 8081）
+WORKNEXUS_BACKEND_URL=http://localhost:8080 npm run dev -- --port 5173
+
+# 3. 生产构建（产物在 frontend/dist/，已被 gitignore）
+npm run build
+```
+
+页面与路由：
+
+| 路由 | 页面 | 主要能力 |
+| --- | --- | --- |
+| `/login` | 登录 | 用户名 + 口令登录；`AUTH_ENABLED=false` 时可「以演示模式进入」 |
+| `/` | 总览 | `GET /api/metrics/efficiency` KPI 与 `/actuator/health` 后端健康状态 |
+| `/imports` | 导入与流水线 | 文件上传、导入登记、`/api/pipeline/full` 与 `classify-only`、SSE 进度、步骤快照 |
+| `/reviews` | 人工复核 | 复核队列、人工改判、采纳 Agent 建议 |
+| `/documents` | 文档与 ACL | 分享、只读查看、下发/接收/拒绝/撤销、我的下发、ACL 到期回收 |
+| `/tasks` | 任务书与回执 | 模板与任务书创建、按人/岗位/部门发布、进度、回执、汇总与周报下载 |
+| `/chat` | 会话与通知 | 会话列表、消息收发、WebSocket 实时推送、FILE 消息预签名下载、标记已读 |
+| `/audit` | 审计 | 审计日志按 traceId / operatorId / targetType / targetId / limit 查询，跨范围读取登记 |
+| `/eval` | 评测 | 评测跑批与保真度/分类/复核/闭环/成本/耗时指标展示 |
+| `/agent` | Agent 与 MCP | `initialize` + `tools/list` 展示工具 schema，`tools/call` 交互调用三个 MCP 工具 |
+
+鉴权与错误处理：
+
+- 登录成功后令牌存 `localStorage` 并随请求带 `Authorization: Bearer`，`GET /api/auth/me` 加载当前用户；收到 401 清除令牌并跳回 `/login`。
+- 页面错误统一解析后端 `{code, message}` 并常驻错误条（如 `40302`、`40303`、`40304`）；网络不可用提示检查后端服务；写操作提交中禁用按钮防重复。
+- `AUTH_ENABLED=false` 的演示模式不发令牌，适合离线预览与本地联调。
 
 ### 监控与登录
 
@@ -236,6 +276,15 @@ WorkNexus/
 │   ├── vector-eval.sh          # 向量检索 recall@3 评测脚本
 │   ├── vector-eval-fixture.json # 10 条标注样本
 │   └── loadtest.sh             # 导入接口压测脚本（结果只写临时目录）
+├── frontend/                   # 浏览器控制台（Vue 3 + Vite）
+│   ├── vite.config.js          # dev 代理 /api、/mcp、/actuator、/ws -> WORKNEXUS_BACKEND_URL
+│   └── src/
+│       ├── api/                # 统一 API client（含 /mcp JSON-RPC）与各模块封装
+│       ├── components/AppShell.vue # 侧栏导航、顶栏、后端健康状态
+│       ├── router/             # 路由表与登录守卫
+│       ├── stores/auth.js      # 令牌与当前用户状态
+│       ├── styles/tokens.css   # 设计令牌 CSS 变量
+│       └── views/              # 登录、总览、导入、复核、文档、任务、会话、审计、评测、MCP 页面
 ├── worknexus-common/           # 通用基础
 ├── worknexus-domain/           # 领域模型与规则
 ├── worknexus-infra/            # 仓储、Flyway 迁移、初始化

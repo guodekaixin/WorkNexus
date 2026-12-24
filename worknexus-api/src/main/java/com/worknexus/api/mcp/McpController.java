@@ -135,6 +135,9 @@ public class McpController {
         Long workspaceId = asLong(args.get("workspaceId"));
         Long operatorId = asLong(args.get("operatorId"));
         String fileName = asString(args.get("fileName"));
+        if (fileName == null || fileName.isBlank()) {
+            throw new IllegalArgumentException("fileName is required");
+        }
         String mime = asString(args.get("mime"));
         Long sizeBytes = asLong(args.get("sizeBytes"));
         String sourceType = stringOrDefault(args.get("sourceType"), SourceType.UPLOAD_DOC.name());

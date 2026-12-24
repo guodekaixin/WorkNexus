@@ -1,5 +1,4 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import StubView from '../views/StubView.vue'
 import ImportsView from '../views/ImportsView.vue'
 import ReviewsView from '../views/ReviewsView.vue'
 import DocumentsView from '../views/DocumentsView.vue'
