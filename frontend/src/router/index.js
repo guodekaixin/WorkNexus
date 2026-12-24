@@ -7,6 +7,7 @@ import TasksView from '../views/TasksView.vue'
 import ChatView from '../views/ChatView.vue'
 import AuditView from '../views/AuditView.vue'
 import EvalView from '../views/EvalView.vue'
+import AgentView from '../views/AgentView.vue'
 import LoginView from '../views/LoginView.vue'
 import DashboardView from '../views/DashboardView.vue'
 import { authStore, initAuth } from '../stores/auth'
@@ -105,11 +106,11 @@ const routes = [
   {
     path: '/agent',
     name: 'agent',
-    component: StubView,
+    component: AgentView,
     meta: {
       title: 'Agent 与 MCP',
       phase: 'W10-9',
-      note: 'MCP 控制台（tools/list、tools/call）将在 W10-9 实现。',
+      note: 'MCP 控制台（initialize、tools/list、tools/call）已实现。',
     },
   },
 ]
