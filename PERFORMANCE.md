@@ -44,7 +44,7 @@
 | 压测端 | `curl` + `xargs -P`，与 `scripts/loadtest.sh` 一致 |
 | 监控 | Prometheus（`/actuator/prometheus`，15s 抓取）与 Grafana（compose 中 9090 / 3000 端口） |
 
-> 待补充：压测机 CPU/内存、MySQL 所在机器配置。
+> **压测机与 MySQL 宿主配置（2026-12-24 实测）**：压测机为本机 Windows 11，CPU `13th Gen Intel(R) Core(TM) i7-13700H`（14 物理核 / 20 逻辑处理器），物理内存 `16,961,822,720` 字节（约 15.80 GiB）；MySQL 8.4 运行在同一台机器的 Docker 容器 `worknexus-mysql-1`，未设置容器 CPU / 内存限额（`HostConfig.Memory=0`、`NanoCpus=0`，共享宿主资源），镜像 `mysql:8.4`。
 
 **实测环境（2026-12-23）**：应用以本机 `java -jar`（端口 18090）运行；MySQL 8.4 为 compose 容器 `worknexus-mysql-1`（`max_connections=151`、`innodb_flush_log_at_trx_commit=1`、`innodb_buffer_pool_size=134217728`）；压测端为本机 `curl` + `xargs -P`。
 
