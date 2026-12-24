@@ -1284,6 +1284,19 @@ git ls-files | grep -E '(^|/)(\.env|.*\.log|target/|dist/)' || echo "clean"
 
 ---
 
+### Z - 开发完成后整备阶段（全部完成，2026-12-24）
+
+> W1–W10 功能开发收口后进入交付态整备，只做基线体检、缺口收敛、交付链路复验与归档，不新增业务功能。工作单 `docs/Z-READINESS-PLAN.md`、体检证据 `docs/Z-READINESS-AUDIT.md`、最终报告 `docs/Z-READINESS-REPORT.md`（均为 gitignored 工作文档）。
+
+| 阶段 | 内容 | 验收证据 |
+|---|---|---|
+| Z1 基线体检 | 只读核对后端/前端、敏感文件、文档一致性、残留进程 | `bash mvn-local.sh test` BUILD SUCCESS（206 用例：117 domain + 89 api，1分27秒）；`npm run build` 成功（JS 226.88kB / CSS 55.97kB）；`docker compose config --quiet` OK；敏感扫描 CLEAN；无残留端口；发现 4 项偏差 D1–D4 |
+| Z2 缺口收敛 | 逐单 commit + push 关闭 D1–D4 | D1 经 GitHub API 实测远端已是 `9f0150f`，刷新本地滞后 `origin/master` 引用后 `0 0`；D2 `b6c4fb7`（W10 标题「全部完成」）；D3 `5de9e7d`（README 目录树补 `loadtest-matrix.sh`）；D4 `59e9095`（PERFORMANCE 补实测机器配置）；每次提交敏感检查 CLEAN，API 推送后远端 SHA 与本地一致 |
+| Z3 交付链路复验 | 真实服务复验打包、演示、向量召回、前端 | `bash mvn-local.sh -DskipTests package` BUILD SUCCESS（fat jar 215M）；`bash scripts/vector-eval.sh` `recall@3=1.0000 (10/10) PASS`；`BASE_URL=http://localhost:18090 bash scripts/demo.sh` 输出 `DEMO OK`（预签名下载 36 B 字节一致、主线 2B `trigger_reason=EXCEPTION/agent_step=2`、应用日志 0 ERROR）；前端 5173 演示模式进 `/` 加载 10 张 KPI 与后端一致、0 console error；验收进程与 qdrant 已清理 |
+| Z4 归档 | 状态回写、最终报告与远端一致性核对 | 本节点；远端 `master` 与本地 HEAD 一致，`git status` 干净 |
+
+**已知缺口与未排期项**：①Z1 记录 D5（`target/` 遗留 2 份已删除探针类的过期 surefire 报告，属 gitignored 构建产物，实际测试 206）与 D6（`.gitignore` 忽略 `docs/` 与多数 md，既有约定），仅记录不改；②Redis 按用户决定不接入；③Prometheus 无 Alertmanager，告警只在 `/alerts` 显示，不发通知；④模型网关/向量/存储默认 `stub`，生产需切 `http` / `qdrant` / `minio` 并配 `.env`。
+
 ## 14. 测试策略
 
 | 层级 | 内容 | 工具 |
