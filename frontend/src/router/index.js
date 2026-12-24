@@ -4,6 +4,7 @@ import ImportsView from '../views/ImportsView.vue'
 import ReviewsView from '../views/ReviewsView.vue'
 import DocumentsView from '../views/DocumentsView.vue'
 import TasksView from '../views/TasksView.vue'
+import ChatView from '../views/ChatView.vue'
 import LoginView from '../views/LoginView.vue'
 import DashboardView from '../views/DashboardView.vue'
 import { authStore, initAuth } from '../stores/auth'
@@ -72,11 +73,11 @@ const routes = [
   {
     path: '/chat',
     name: 'chat',
-    component: StubView,
+    component: ChatView,
     meta: {
       title: '会话',
       phase: 'W10-7',
-      note: '会话消息、WebSocket 实时通知与 FILE 附件下载将在 W10-7 实现。',
+      note: '会话消息、WebSocket 实时通知与 FILE 附件下载已实现。',
     },
   },
   {
