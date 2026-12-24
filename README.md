@@ -275,7 +275,8 @@ WorkNexus/
 │   ├── demo-fixture.sql        # 演示数据（幂等）
 │   ├── vector-eval.sh          # 向量检索 recall@3 评测脚本
 │   ├── vector-eval-fixture.json # 10 条标注样本
-│   └── loadtest.sh             # 导入接口压测脚本（结果只写临时目录）
+│   ├── loadtest.sh             # 导入接口压测脚本（结果只写临时目录）
+│   └── loadtest-matrix.sh      # 并发梯度压测脚本（复用 loadtest.sh）
 ├── frontend/                   # 浏览器控制台（Vue 3 + Vite）
 │   ├── vite.config.js          # dev 代理 /api、/mcp、/actuator、/ws -> WORKNEXUS_BACKEND_URL
 │   └── src/
