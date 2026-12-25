@@ -1,5 +1,6 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import {
   createComment,
   createPost,
@@ -9,6 +10,8 @@ import {
   likePost,
   unlikePost,
 } from '../api/forum'
+
+const router = useRouter()
 
 const TIER_LABELS = { TOP: '顶级', UPPER: '上级', LOWER: '下级' }
 const VISIBILITY_LABELS = {
@@ -289,6 +292,14 @@ async function handleSendComment(post) {
   }
 }
 
+const assistantPrompt = ref('')
+
+function handleAssistantSubmit() {
+  const q = assistantPrompt.value.trim()
+  if (!q) return
+  router.push({ path: '/assistant-hub', query: { q } })
+}
+
 onMounted(() => {
   loadTopics()
   loadPosts()
@@ -304,6 +315,31 @@ onMounted(() => {
 
     <div class="feed-layout">
       <div class="feed-main">
+        <section class="card panel assistant-bar" aria-label="让助手帮你处理">
+          <div class="assistant-bar-head">
+            <h2 class="panel-title">让助手帮你处理</h2>
+            <p class="panel-desc">输入一句话，交给智能体助手整理、分类并给出可确认的结果</p>
+          </div>
+          <div class="row assistant-bar-row">
+            <input
+              v-model="assistantPrompt"
+              class="field-input assistant-bar-input"
+              type="text"
+              placeholder="例如：帮我整理这份周报里的待办事项"
+              aria-label="交给助手处理的内容"
+              @keydown.enter.prevent="handleAssistantSubmit"
+            />
+            <button
+              type="button"
+              class="btn btn-primary"
+              :disabled="!assistantPrompt.trim()"
+              @click="handleAssistantSubmit"
+            >
+              交给助手
+            </button>
+          </div>
+        </section>
+
         <section class="card panel" aria-labelledby="feed-compose-title">
           <div class="panel-head">
             <div>
@@ -312,7 +348,7 @@ onMounted(() => {
             </div>
           </div>
 
-          <div v-if="createError" class="error-banner" role="alert">
+          <div v-if="createError" class="error-banner state-error" role="alert">
             <span v-if="createError.code" class="error-code font-mono">{{ createError.code }}</span>
             <span>{{ createError.message }}</span>
           </div>
@@ -408,18 +444,18 @@ onMounted(() => {
         </section>
 
         <section class="feed-list" aria-label="动态列表">
-          <div v-if="listError" class="error-banner" role="alert">
+          <div v-if="listError" class="error-banner state-error" role="alert">
             <span v-if="listError.code" class="error-code font-mono">{{ listError.code }}</span>
             <span>{{ listError.message }}</span>
           </div>
-          <div v-if="actionError" class="error-banner" role="alert">
+          <div v-if="actionError" class="error-banner state-error" role="alert">
             <span v-if="actionError.code" class="error-code font-mono">{{ actionError.code }}</span>
             <span>{{ actionError.message }}</span>
           </div>
 
-          <p v-if="postsLoading" class="card loading-hint">加载中...</p>
+          <p v-if="postsLoading" class="card loading-hint state-loading">加载中...</p>
           <template v-else>
-            <p v-if="!posts.length" class="card empty-card">还没有动态，发布第一条吧</p>
+            <p v-if="!posts.length" class="card empty-card state-empty">还没有动态，发布第一条吧</p>
             <article v-for="post in posts" :key="post.id" class="card post-card">
               <header class="post-head">
                 <div class="post-meta">
@@ -464,7 +500,7 @@ onMounted(() => {
 
               <div v-if="isExpanded(post.id)" class="comments-panel">
                 <template v-if="commentStates[post.id]">
-                  <div v-if="commentStates[post.id].error" class="error-banner" role="alert">
+                  <div v-if="commentStates[post.id].error" class="error-banner state-error" role="alert">
                     <span v-if="commentStates[post.id].error.code" class="error-code font-mono">
                       {{ commentStates[post.id].error.code }}
                     </span>
@@ -494,7 +530,7 @@ onMounted(() => {
 
                   <div
                     v-if="commentStates[post.id].submitError"
-                    class="error-banner"
+                    class="error-banner state-error"
                     role="alert"
                   >
                     <span
@@ -533,7 +569,7 @@ onMounted(() => {
       <aside class="feed-side">
         <section class="card panel" aria-labelledby="feed-topics-title">
           <h2 id="feed-topics-title" class="panel-title">话题概览</h2>
-          <div v-if="topicsError" class="error-banner" role="alert">
+          <div v-if="topicsError" class="error-banner state-error" role="alert">
             <span v-if="topicsError.code" class="error-code font-mono">{{ topicsError.code }}</span>
             <span>{{ topicsError.message }}</span>
           </div>
@@ -625,6 +661,30 @@ onMounted(() => {
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
+}
+
+.assistant-bar {
+  gap: 10px;
+}
+
+.assistant-bar-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.assistant-bar-row {
+  gap: 8px;
+}
+
+.assistant-bar-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.assistant-bar-row .btn {
+  flex-shrink: 0;
 }
 
 .panel-title {

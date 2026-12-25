@@ -178,18 +178,18 @@ onMounted(loadList)
         </button>
       </div>
 
-      <div v-if="error" class="error-banner" role="alert">
+      <div v-if="error" class="error-banner state-error" role="alert">
         <span v-if="error.code" class="error-code font-mono">{{ error.code }}</span>
         <span>{{ error.message }}</span>
       </div>
-      <div v-if="actionError" class="error-banner" role="alert">
+      <div v-if="actionError" class="error-banner state-error" role="alert">
         <span v-if="actionError.code" class="error-code font-mono">{{ actionError.code }}</span>
         <span>{{ actionError.message }}</span>
       </div>
 
-      <p v-if="loading" class="empty-hint loading-hint">加载中...</p>
+      <p v-if="loading" class="empty-hint loading-hint state-loading">加载中...</p>
       <template v-else>
-        <p v-if="!items.length" class="empty-hint empty-text">
+        <p v-if="!items.length" class="empty-hint empty-text state-empty">
           {{ isUnreadFilter ? '没有未读通知' : '暂无通知' }}
         </p>
         <ul v-else class="inbox-list">

@@ -1,8 +1,11 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
 import { get } from '../api/client'
 import { getNotifications } from '../api/notifications'
+import { getPendingResults } from '../api/assistant'
+
+const router = useRouter()
 
 const loading = ref(true)
 const error = ref(null)
@@ -29,10 +32,55 @@ function formatNotificationTime(value) {
 }
 
 const assistantInput = ref('')
-const assistantNotice = ref('')
 
 function handleAssistantSend() {
-  assistantNotice.value = '助手能力将在下一阶段开放'
+  const q = assistantInput.value.trim()
+  if (!q) return
+  router.push({ path: '/assistant-hub', query: { q } })
+}
+
+const PENDING_STATUS_LABELS = {
+  PENDING_CONFIRM: '待确认',
+  CONFIRMED: '已采纳',
+  REVISED: '已改判',
+  REJECTED: '已驳回',
+  FAILED: '处理失败',
+}
+const PENDING_STATUS_CLASSES = {
+  PENDING_CONFIRM: 'pending-status--pending',
+  CONFIRMED: 'pending-status--confirmed',
+  REVISED: 'pending-status--revised',
+  REJECTED: 'pending-status--rejected',
+  FAILED: 'pending-status--failed',
+}
+
+function pendingStatusText(status) {
+  return PENDING_STATUS_LABELS[status] || status || '-'
+}
+
+function pendingStatusClass(status) {
+  return PENDING_STATUS_CLASSES[status] || 'pending-status--rejected'
+}
+
+function truncateSummary(summary) {
+  if (summary === null || summary === undefined) return ''
+  const text = String(summary).trim()
+  return text.length > 60 ? `${text.slice(0, 60)}...` : text
+}
+
+const pendingItems = ref([])
+const pendingLoading = ref(false)
+
+async function loadPending() {
+  pendingLoading.value = true
+  try {
+    const data = await getPendingResults()
+    pendingItems.value = Array.isArray(data) ? data.slice(0, 3) : []
+  } catch {
+    pendingItems.value = []
+  } finally {
+    pendingLoading.value = false
+  }
 }
 
 const relatedLoading = ref(false)
@@ -198,6 +246,7 @@ async function loadDashboard() {
 onMounted(() => {
   loadDashboard()
   loadRelated()
+  loadPending()
 })
 </script>
 
@@ -211,7 +260,7 @@ onMounted(() => {
     <section class="card assistant-card" aria-labelledby="assistant-title">
       <div class="assistant-head">
         <h2 id="assistant-title" class="section-title">智能体助手</h2>
-        <p class="assistant-desc">把难处理的文档或数据交给助手（F5 上线）</p>
+        <p class="assistant-desc">把难处理的文档或数据交给助手：整理、分类并给出可确认的结果</p>
       </div>
       <div class="assistant-row">
         <input
@@ -220,11 +269,21 @@ onMounted(() => {
           type="text"
           placeholder="例如：帮我整理这份周报里的待办事项"
           aria-label="智能体助手输入"
+          @keydown.enter.prevent="handleAssistantSend"
         />
-        <button type="button" class="btn btn-primary" @click="handleAssistantSend">发送</button>
+        <button
+          type="button"
+          class="btn btn-primary"
+          :disabled="!assistantInput.trim()"
+          @click="handleAssistantSend"
+        >
+          发送
+        </button>
       </div>
-      <p v-if="assistantNotice" class="assistant-notice" role="status">{{ assistantNotice }}</p>
     </section>
+    <RouterLink to="/assistant-hub" class="assistant-link">
+      去助手页处理文件
+    </RouterLink>
 
     <div v-if="loading" class="state-panel card" role="status" aria-live="polite">
       <span class="spinner" aria-hidden="true"></span>
@@ -269,21 +328,46 @@ onMounted(() => {
         <RouterLink to="/inbox" class="section-link">查看全部</RouterLink>
       </header>
 
-      <p v-if="relatedLoading" class="related-empty">加载中...</p>
-      <p v-else-if="!relatedItems.length" class="related-empty">目前没有与你相关的新消息</p>
-      <ul v-else class="related-list">
-        <li v-for="item in relatedItems" :key="item.id">
-          <RouterLink to="/inbox" class="related-item">
-            <span class="related-item-top">
-              <span class="status-badge badge--neutral related-type">
-                {{ notificationTypeText(item.type) }}
+      <p v-if="relatedLoading && pendingLoading" class="related-empty state-loading">加载中...</p>
+      <template v-else>
+        <div v-if="pendingItems.length" class="pending-block">
+          <p class="pending-heading">待确认的助手结果</p>
+          <ul class="related-list">
+            <li v-for="item in pendingItems" :key="item.resultId">
+              <RouterLink to="/assistant-hub" class="related-item">
+                <span class="related-item-top">
+                  <span class="badge pending-status" :class="pendingStatusClass(item.status)">
+                    {{ pendingStatusText(item.status) }}
+                  </span>
+                  <span class="related-title">{{ item.fileName || '未命名文件' }}</span>
+                  <span class="pending-summary">{{ truncateSummary(item.summary) || '-' }}</span>
+                </span>
+              </RouterLink>
+            </li>
+          </ul>
+        </div>
+
+        <ul v-if="relatedItems.length" class="related-list">
+          <li v-for="item in relatedItems" :key="item.id">
+            <RouterLink to="/inbox" class="related-item">
+              <span class="related-item-top">
+                <span class="status-badge badge--neutral related-type">
+                  {{ notificationTypeText(item.type) }}
+                </span>
+                <span class="related-title">{{ item.title }}</span>
               </span>
-              <span class="related-title">{{ item.title }}</span>
-            </span>
-            <span class="related-time font-mono">{{ formatNotificationTime(item.createdAt) }}</span>
-          </RouterLink>
-        </li>
-      </ul>
+              <span class="related-time font-mono">{{ formatNotificationTime(item.createdAt) }}</span>
+            </RouterLink>
+          </li>
+        </ul>
+
+        <p
+          v-if="!relatedLoading && !pendingLoading && !relatedItems.length && !pendingItems.length"
+          class="related-empty state-empty"
+        >
+          目前没有与你相关的新消息
+        </p>
+      </template>
     </section>
 
     <template v-if="!loading && !error && !isEmpty">
@@ -418,18 +502,66 @@ onMounted(() => {
   border-color: var(--color-primary);
 }
 
-.assistant-notice {
-  padding: 8px 10px;
-  border-radius: var(--radius-md);
-  background: var(--color-accent-soft);
+.assistant-link {
+  align-self: flex-start;
+  margin-top: -12px;
   color: var(--color-primary);
   font-size: 12px;
-  line-height: 1.45;
+  font-weight: 500;
+}
+
+.assistant-link:hover {
+  text-decoration: underline;
 }
 
 .related-section {
   padding: 18px;
   min-width: 0;
+}
+
+.pending-block {
+  margin-bottom: 12px;
+}
+
+.pending-heading {
+  margin-bottom: 8px;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.pending-status--pending {
+  color: var(--color-warning);
+  background: color-mix(in srgb, var(--color-warning) 14%, transparent);
+}
+
+.pending-status--confirmed {
+  color: var(--color-success);
+  background: color-mix(in srgb, var(--color-success) 14%, transparent);
+}
+
+.pending-status--revised {
+  color: var(--color-primary);
+  background: var(--color-accent-soft);
+}
+
+.pending-status--rejected {
+  color: var(--color-text-muted);
+  background: var(--color-surface-muted);
+}
+
+.pending-status--failed {
+  color: var(--color-danger);
+  background: var(--color-danger-soft);
+}
+
+.pending-summary {
+  flex-basis: 100%;
+  min-width: 0;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .related-head-text {

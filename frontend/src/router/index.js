@@ -13,6 +13,7 @@ import DashboardView from '../views/DashboardView.vue'
 import ConsoleView from '../views/ConsoleView.vue'
 import FeedView from '../views/FeedView.vue'
 import InboxView from '../views/InboxView.vue'
+import AssistantView from '../views/AssistantView.vue'
 import { authStore, initAuth } from '../stores/auth'
 import { getBootstrapState } from '../api/bootstrap'
 
@@ -52,6 +53,14 @@ const routes = [
     meta: {
       title: '顶级控制台',
       requiresTier: 'TOP',
+    },
+  },
+  {
+    path: '/assistant-hub',
+    name: 'assistant',
+    component: AssistantView,
+    meta: {
+      title: '助手',
     },
   },
   {

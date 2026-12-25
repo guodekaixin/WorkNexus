@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { authStore, logoutAction } from '../stores/auth'
 import { getUnreadCount } from '../api/notifications'
+import OnboardingGuide from './OnboardingGuide.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -30,7 +31,10 @@ async function handleLogout() {
 const navGroups = [
   {
     label: '工作台',
-    items: [{ to: '/', label: '总览' }],
+    items: [
+      { to: '/', label: '总览' },
+      { to: '/assistant-hub', label: '助手' },
+    ],
   },
   {
     label: '文档业务',
@@ -275,6 +279,8 @@ onBeforeUnmount(() => {
         <slot />
       </main>
     </div>
+
+    <OnboardingGuide v-if="authStore.isAuthenticated && !authStore.demoMode" />
   </div>
 </template>
 
@@ -324,10 +330,22 @@ onBeforeUnmount(() => {
 }
 
 .brand {
+  position: relative;
+  isolation: isolate;
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 20px 20px 16px;
+  overflow: hidden;
+}
+
+.brand::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--gradient-hero);
+  opacity: 0.24;
 }
 
 .brand-mark {
@@ -337,8 +355,9 @@ onBeforeUnmount(() => {
   width: 36px;
   height: 36px;
   border-radius: var(--radius-md);
-  background: var(--color-primary);
-  color: #ffffff;
+  background: var(--gradient-hero);
+  box-shadow: var(--shadow-md);
+  color: var(--color-text-inverse);
   font-size: 18px;
   font-weight: 700;
 }
@@ -372,9 +391,9 @@ onBeforeUnmount(() => {
 .nav-group-label {
   margin: 0 8px 6px;
   color: var(--sidebar-text-muted);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
 }
 
 .nav-list {
@@ -417,12 +436,12 @@ onBeforeUnmount(() => {
 .nav-link.is-active::before {
   content: '';
   position: absolute;
-  top: 7px;
-  bottom: 7px;
+  top: 6px;
+  bottom: 6px;
   left: 0;
   width: 3px;
-  border-radius: 2px;
-  background: var(--color-accent);
+  border-radius: 0 2px 2px 0;
+  background: var(--gradient-hero);
 }
 
 .nav-link-label {
@@ -439,9 +458,9 @@ onBeforeUnmount(() => {
   min-width: 18px;
   height: 18px;
   padding: 0 5px;
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
   background: var(--color-primary);
-  color: #ffffff;
+  color: var(--color-text-inverse);
   font-size: 11px;
   font-weight: 700;
   line-height: 1;
@@ -470,7 +489,9 @@ onBeforeUnmount(() => {
   gap: 12px;
   height: var(--topbar-height);
   padding: 0 24px;
-  background: var(--color-card);
+  background: rgba(255, 255, 255, 0.82);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   border-bottom: 1px solid var(--color-border);
 }
 
@@ -665,6 +686,28 @@ onBeforeUnmount(() => {
     border: 0;
     background: rgba(15, 23, 42, 0.45);
     cursor: pointer;
+  }
+}
+
+@media (max-width: 479px) {
+  .topbar {
+    gap: 8px;
+    padding: 0 12px;
+  }
+
+  .menu-toggle {
+    width: 36px;
+    height: 36px;
+  }
+
+  .health {
+    gap: 6px;
+    padding: 4px 8px;
+  }
+
+  .user-area {
+    gap: 6px;
+    padding-left: 8px;
   }
 }
 </style>
