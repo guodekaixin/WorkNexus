@@ -442,6 +442,51 @@ F5 错误码汇总（`/api/assistant/**` 仅要求已登录，未携带有效令
 
 `TaskOverdueEvent` 由 `TaskOverdueService.scan()` 定时（每 10 分钟）或 `POST /api/tasks/overdue/scan`（需 `task:write`）触发，扫描逾期未回执且 `overdue_notified=0` 的分派并发布事件，`NotificationEventListener` 写入 `TASK_OVERDUE` 通知。
 
-流水线断点续跑未实现：五个 Stage 的中间产物（ParsedDoc / 重构文本 / 分类结果）仅在内存传递，步骤快照未定义可逆反序列化，需改造各 Stage 输入输出后方可实现，列入后续 backlog。
+流水线断点续跑已由 F6.1 实现（见第 17 章）：各步中间产物写入 `pipeline_checkpoint`，中断后可按已完成步骤续跑。
 
 F6 错误码：`400 40001`（参数非法）、`403 40304`（越权查看名片或访问控制台）、`404 40403`（资源不属于本人）、`409 40902`（导出状态冲突）、`409 40903`（分类/标签重名或存在引用）。
+
+## 17. 流水线断点续跑（F6.1）
+
+新增迁移 `V11__f61_pipeline_checkpoint.sql`，仅新建一张表 `pipeline_checkpoint`：
+
+| 列 | 类型 | 说明 |
+| --- | --- | --- |
+| `task_id` | `BIGINT NOT NULL PRIMARY KEY` | 引用 `process_task.id`，每个 FULL_PIPELINE 任务一行 |
+| `payload_json` | `TEXT NOT NULL` | `PipelineCheckpoint` 的 JSON 快照 |
+| `updated_at` | `DATETIME NOT NULL` | 最近一次写入时间 |
+
+### checkpoint 结构
+
+`PipelineCheckpoint` 为可被 Jackson 反序列化的 record，顶层字段：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `dataRecordId` | `Long` | 数据记录 ID |
+| `traceId` | `String` | 链路追踪 ID |
+| `parsed` | `ParsedSnapshot` | `{dataRecordId, docType, normalizedText, sourceType}`，PARSE 输出 |
+| `reconstructedText` | `String` | RECONSTRUCT 输出（VALIDATE 补救重试时同步覆盖） |
+| `validate` | `ValidateSnapshot` | `{errors, issues}`，issues 为 `com.worknexus.domain.agent.Issue` 列表，VALIDATE 输出 |
+| `classification` | `ClassifySnapshot` | `{categoryId, confidence}`，CLASSIFY 输出 |
+| `validateRetries` | `int` | VALIDATE 补救重试已用次数，续跑沿用 |
+| `completedSteps` | `List<String>` | 已完成步骤，取值 `PARSE/RECONSTRUCT/VALIDATE/CLASSIFY/ARCHIVE` |
+| `lastError` | `String` | 最近一次错误（无则 null） |
+
+每步 SUCCESS 后先写 `task_step` 与快照，再把输出与步骤标记写入 `pipeline_checkpoint` 并继续下一步；`save` 使用 `INSERT ... ON DUPLICATE KEY UPDATE payload_json = ?, updated_at = NOW()`，`load` 无记录返回 null。
+
+### 接口
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/api/pipeline/tasks/{taskId}/resume` | 续跑 FULL_PIPELINE 任务，返回 `{taskId, status, completedSteps}`。按 checkpoint 跳过已完成步骤，不重复调用 Stage；无 checkpoint 时按空快照从 PARSE 重跑同一 taskId。任务不存在或非 FULL_PIPELINE 返回 404 `40403`；状态为 `DONE/FAILED/MANUAL_REVIEW` 返回 409 `40902` |
+| GET | `/api/pipeline/tasks/{taskId}/checkpoint` | 返回 `{taskId, status, completedSteps, pendingSteps}`；`pendingSteps` 为五步中尚未完成的步骤（按 PARSE/RECONSTRUCT/VALIDATE/CLASSIFY/ARCHIVE 顺序）。任务不存在返回 404 `40403` |
+| GET | `/api/pipeline/tasks?limit=50` | 返回 `{items:[...]}`，每项含 `taskId, documentId, dataRecordId, status, traceId, startedAt, finishedAt, completedSteps`，按 `id DESC` 排序（limit 默认 50，范围 1-200）；`completedSteps` 从 `pipeline_checkpoint` 读取，无 checkpoint 返回空数组 |
+
+### 状态迁移与幂等口径
+
+- 状态迁移幂等保护：当前状态已等于目标状态时跳过 transition；当前状态落后多于一步时，按 `PENDING -> PARSING -> AGENT_RECONSTRUCTING -> VALIDATING -> CLASSIFYING -> ARCHIVED -> DONE` 的合法边逐步推进，避免 `IllegalTransitionException`。
+- 事件不重复发布：`ReconstructFinishedEvent` 只在 RECONSTRUCT 新执行时发布，`ClassifiedEvent` 只在 CLASSIFY 新执行时发布；续跑复用已完成的 RECONSTRUCT/CLASSIFY 快照时不再次发布。
+- ARCHIVE 幂等：进入 ARCHIVE 前先查询 `archive_record` 是否已存在该 `data_record_id`，已存在则跳过 `archiveStage.archive` 并直接把 `ARCHIVE` 标记为完成，保证同一 `data_record_id` 至多一条归档记录。
+- VALIDATE 补救重试次数沿用 checkpoint 中的 `validateRetries`，每次重试后保存最新的 `reconstructedText`、`validate` 与 `validateRetries`；重试耗尽仍不通过时转人工复核并返回该 taskId。
+
+错误码：404 `40403`（续跑/查询的任务不存在或不是 FULL_PIPELINE）、409 `40902`（任务已处于 DONE/FAILED/MANUAL_REVIEW 终态或人工复核态，不允许续跑）。

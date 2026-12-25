@@ -12,13 +12,13 @@ import org.springframework.jdbc.core.JdbcTemplate;
 @SpringBootTest
 class SchemaMigrationTest {
 
-    private static final int EXPECTED_TABLE_COUNT = 46;
+    private static final int EXPECTED_TABLE_COUNT = 47;
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
     @Test
-    void shouldCreateAll46TablesViaFlyway() {
+    void shouldCreateAll47TablesViaFlyway() {
         Integer tableCount = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM information_schema.tables "
                         + "WHERE table_schema = DATABASE() AND table_name <> 'flyway_schema_history'",

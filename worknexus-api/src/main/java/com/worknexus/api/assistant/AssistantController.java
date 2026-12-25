@@ -9,6 +9,7 @@ import com.worknexus.infra.imports.ImportService;
 import com.worknexus.infra.storage.StorageConfig;
 import com.worknexus.infra.vector.VectorConfig;
 import com.worknexus.pipeline.ArchiveStage;
+import com.worknexus.pipeline.CheckpointRepository;
 import com.worknexus.pipeline.ClassifyStage;
 import com.worknexus.pipeline.CoverageCalculator;
 import com.worknexus.pipeline.FormatValidator;
@@ -58,6 +59,7 @@ import org.springframework.web.bind.annotation.RestController;
         ClassifyStage.class,
         ArchiveStage.class,
         SnapshotService.class,
+        CheckpointRepository.class,
         StorageConfig.class,
         VectorConfig.class,
         ReviewService.class,

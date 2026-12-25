@@ -14,6 +14,7 @@ import com.worknexus.pipeline.agent.AgentRuntime;
 import com.worknexus.pipeline.chat.SystemMessageService;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
+import java.util.List;
 import java.util.function.Supplier;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -25,13 +26,30 @@ import org.springframework.stereotype.Service;
  * FULL_PIPELINE 主干编排：PENDING -> PARSING -> AGENT_RECONSTRUCTING -> VALIDATING
  * -> CLASSIFYING -> ARCHIVED -> DONE，每步写 task_step 并通过 ProgressHub 推送进度。
  * VALIDATE 失败时以 EXCEPTION 触发 Agent 重跑重构，最多重试 2 次，仍失败转人工复核。
+ *
+ * <p>每步 SUCCESS 后把输出写入 pipeline_checkpoint，任务中断后可通过 resumePipeline
+ * 跳过已完成阶段继续执行，不重复调用 Stage、不重复归档、不重复发布领域事件。
  */
 @Service
 public class PipelineOrchestrator {
 
+    public static final String STEP_PARSE = "PARSE";
+    public static final String STEP_RECONSTRUCT = "RECONSTRUCT";
+    public static final String STEP_VALIDATE = "VALIDATE";
+    public static final String STEP_CLASSIFY = "CLASSIFY";
+    public static final String STEP_ARCHIVE = "ARCHIVE";
+
     private static final String OPERATOR_SYSTEM = "SYSTEM";
     private static final String OPERATOR_MANUAL_REVIEW = "system";
     private static final int MAX_VALIDATE_RETRIES = 2;
+    private static final List<TaskStatus> MAIN_CHAIN = List.of(
+            TaskStatus.PENDING,
+            TaskStatus.PARSING,
+            TaskStatus.AGENT_RECONSTRUCTING,
+            TaskStatus.VALIDATING,
+            TaskStatus.CLASSIFYING,
+            TaskStatus.ARCHIVED,
+            TaskStatus.DONE);
 
     private final JdbcTemplate jdbcTemplate;
     private final ParseStage parseStage;
@@ -44,6 +62,7 @@ public class PipelineOrchestrator {
     private final SnapshotService snapshotService;
     private final SystemMessageService systemMessageService;
     private final ApplicationEventPublisher eventPublisher;
+    private final CheckpointRepository checkpointRepository;
     private final TaskStateMachine stateMachine = new TaskStateMachine();
 
     public PipelineOrchestrator(
@@ -57,7 +76,8 @@ public class PipelineOrchestrator {
             AgentRuntime agentRuntime,
             SnapshotService snapshotService,
             SystemMessageService systemMessageService,
-            ApplicationEventPublisher eventPublisher) {
+            ApplicationEventPublisher eventPublisher,
+            CheckpointRepository checkpointRepository) {
         this.jdbcTemplate = jdbcTemplate;
         this.parseStage = parseStage;
         this.reconstructStage = reconstructStage;
@@ -69,25 +89,93 @@ public class PipelineOrchestrator {
         this.snapshotService = snapshotService;
         this.systemMessageService = systemMessageService;
         this.eventPublisher = eventPublisher;
+        this.checkpointRepository = checkpointRepository;
     }
 
     public Long runFullPipeline(Long dataRecordId, String traceId) {
         Long taskId = insertProcessTask(dataRecordId, traceId);
+        PipelineCheckpoint checkpoint = PipelineCheckpoint.empty(dataRecordId, traceId);
+        checkpointRepository.save(taskId, checkpoint);
+        execute(taskId, checkpoint);
+        return taskId;
+    }
+
+    public Long resumePipeline(Long taskId) {
+        List<TaskRow> rows = jdbcTemplate.query(
+                "SELECT data_record_id, trace_id, status FROM process_task "
+                        + "WHERE id = ? AND pipeline_code = ?",
+                (rs, rowNum) -> new TaskRow(
+                        rs.getObject("data_record_id", Long.class),
+                        rs.getString("trace_id"),
+                        rs.getString("status")),
+                taskId,
+                PipelineCode.FULL_PIPELINE.name());
+        if (rows.isEmpty()) {
+            throw new PipelineTaskNotFoundException("处理任务不存在: " + taskId);
+        }
+        TaskRow row = rows.get(0);
+        TaskStatus status = TaskStatus.valueOf(row.status());
+        if (status == TaskStatus.DONE
+                || status == TaskStatus.FAILED
+                || status == TaskStatus.MANUAL_REVIEW) {
+            throw new PipelineTaskConflictException("任务状态不允许续跑: " + status);
+        }
+        PipelineCheckpoint checkpoint = checkpointRepository.load(taskId);
+        if (checkpoint == null) {
+            checkpoint = PipelineCheckpoint.empty(row.dataRecordId(), row.traceId());
+        }
+        execute(taskId, checkpoint);
+        return taskId;
+    }
+
+    /**
+     * 执行（或续跑）FULL_PIPELINE：completedSteps 已含的步骤直接复用快照输出，
+     * 未完成的步骤按 PARSE -> RECONSTRUCT -> VALIDATE -> CLASSIFY -> ARCHIVE 顺序执行。
+     */
+    private void execute(Long taskId, PipelineCheckpoint checkpoint) {
+        Long dataRecordId = checkpoint.dataRecordId();
         Long documentId = jdbcTemplate.queryForObject(
                 "SELECT document_id FROM data_record WHERE id = ?", Long.class, dataRecordId);
 
-        transition(taskId, TaskStatus.PARSING);
-        ParsedDoc parsed = runStep(taskId, "PARSE", 20, () -> parseStage.parse(dataRecordId));
+        ParsedDoc parsed;
+        if (checkpoint.hasStep(STEP_PARSE)) {
+            parsed = checkpoint.toParsedDoc();
+        } else {
+            transition(taskId, TaskStatus.PARSING);
+            ParsedDoc parsedResult = runStep(
+                    taskId, STEP_PARSE, 20, () -> parseStage.parse(dataRecordId));
+            checkpoint = checkpoint.withParsed(parsedResult).withStep(STEP_PARSE);
+            checkpointRepository.save(taskId, checkpoint);
+            parsed = parsedResult;
+        }
 
-        transition(taskId, TaskStatus.AGENT_RECONSTRUCTING);
-        String reconstructed = runStep(
-                taskId, "RECONSTRUCT", 40, () -> reconstructStage.reconstruct(parsed, taskId));
-        eventPublisher.publishEvent(new ReconstructFinishedEvent(taskId, documentId));
+        String reconstructed;
+        if (checkpoint.hasStep(STEP_RECONSTRUCT)) {
+            reconstructed = checkpoint.reconstructedText();
+        } else {
+            transition(taskId, TaskStatus.AGENT_RECONSTRUCTING);
+            String reconstructedResult = runStep(
+                    taskId, STEP_RECONSTRUCT, 40, () -> reconstructStage.reconstruct(parsed, taskId));
+            checkpoint = checkpoint.withReconstructed(reconstructedResult).withStep(STEP_RECONSTRUCT);
+            checkpointRepository.save(taskId, checkpoint);
+            eventPublisher.publishEvent(new ReconstructFinishedEvent(taskId, documentId));
+            reconstructed = reconstructedResult;
+        }
 
-        transition(taskId, TaskStatus.VALIDATING);
-        ValidateResult validateResult = runStep(
-                taskId, "VALIDATE", 60, () -> validateStage.validate(parsed, reconstructed));
-        int retries = 0;
+        ValidateResult validateResult;
+        if (checkpoint.hasStep(STEP_VALIDATE)) {
+            validateResult = checkpoint.toValidateResult();
+        } else {
+            transition(taskId, TaskStatus.VALIDATING);
+            ValidateResult validated = runStep(
+                    taskId, STEP_VALIDATE, 60, () -> validateStage.validate(parsed, reconstructed));
+            checkpoint = checkpoint
+                    .withValidate(validated, checkpoint.validateRetries())
+                    .withStep(STEP_VALIDATE);
+            checkpointRepository.save(taskId, checkpoint);
+            validateResult = validated;
+        }
+        int retries = checkpoint.validateRetries();
         while (!validateResult.isValid() && retries < MAX_VALIDATE_RETRIES) {
             retries++;
             transition(taskId, TaskStatus.AGENT_RECONSTRUCTING);
@@ -96,26 +184,46 @@ public class PipelineOrchestrator {
             transition(taskId, TaskStatus.VALIDATING);
             String retryReconstructed = retryResult.reconstructedText();
             validateResult = validateStage.validate(parsed, retryReconstructed);
+            checkpoint = checkpoint
+                    .withReconstructed(retryReconstructed)
+                    .withValidate(validateResult, retries);
+            checkpointRepository.save(taskId, checkpoint);
         }
         if (!validateResult.isValid()) {
             moveToManualReview(taskId, dataRecordId);
-            return taskId;
+            return;
         }
 
-        transition(taskId, TaskStatus.CLASSIFYING);
-        ClassifyStage.Result classification = runStep(
-                taskId, "CLASSIFY", 80, () -> classifyStage.classify(parsed));
-        eventPublisher.publishEvent(new ClassifiedEvent(
-                taskId, documentId, classification.categoryId(), "RULE", classification.confidence()));
+        ClassifyStage.Result classification;
+        if (checkpoint.hasStep(STEP_CLASSIFY)) {
+            classification = checkpoint.toClassification();
+        } else {
+            transition(taskId, TaskStatus.CLASSIFYING);
+            ClassifyStage.Result classified = runStep(
+                    taskId, STEP_CLASSIFY, 80, () -> classifyStage.classify(parsed));
+            checkpoint = checkpoint.withClassification(classified).withStep(STEP_CLASSIFY);
+            checkpointRepository.save(taskId, checkpoint);
+            eventPublisher.publishEvent(new ClassifiedEvent(
+                    taskId, documentId, classified.categoryId(), "RULE", classified.confidence()));
+            classification = classified;
+        }
 
-        transition(taskId, TaskStatus.ARCHIVED);
-        runStep(taskId, "ARCHIVE", 100, () -> archiveStage.archive(parsed, classification));
+        if (!checkpoint.hasStep(STEP_ARCHIVE)) {
+            transition(taskId, TaskStatus.ARCHIVED);
+            Integer archived = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM archive_record WHERE data_record_id = ?",
+                    Integer.class, dataRecordId);
+            if (archived == null || archived == 0) {
+                runStep(taskId, STEP_ARCHIVE, 100, () -> archiveStage.archive(parsed, classification));
+            }
+            checkpoint = checkpoint.withStep(STEP_ARCHIVE);
+            checkpointRepository.save(taskId, checkpoint);
+        }
 
         transition(taskId, TaskStatus.DONE);
         jdbcTemplate.update("UPDATE process_task SET finished_at = NOW() WHERE id = ?", taskId);
         systemMessageService.post(
                 "TASK", taskId, "重构完成：任务 " + taskId + " 已归档，流水线 DONE");
-        return taskId;
     }
 
     private void moveToManualReview(Long taskId, Long dataRecordId) {
@@ -158,12 +266,27 @@ public class PipelineOrchestrator {
         transition(taskId, next, OPERATOR_SYSTEM);
     }
 
+    /**
+     * 幂等状态迁移：当前状态等于目标状态直接跳过；当前状态落后多于一步时，
+     * 沿主干合法边逐步推进，避免 IllegalTransitionException；其余按单步迁移校验。
+     */
     private void transition(Long taskId, TaskStatus next, String operator) {
         String currentStatus = jdbcTemplate.queryForObject(
                 "SELECT status FROM process_task WHERE id = ?", String.class, taskId);
-        ProcessTask task = new ProcessTask(
-                taskId, PipelineCode.FULL_PIPELINE, TaskStatus.valueOf(currentStatus));
-        stateMachine.transition(task, next, operator);
+        TaskStatus current = TaskStatus.valueOf(currentStatus);
+        if (current == next) {
+            return;
+        }
+        ProcessTask task = new ProcessTask(taskId, PipelineCode.FULL_PIPELINE, current);
+        int fromIndex = MAIN_CHAIN.indexOf(current);
+        int toIndex = MAIN_CHAIN.indexOf(next);
+        if (fromIndex >= 0 && toIndex > fromIndex) {
+            for (int i = fromIndex + 1; i <= toIndex; i++) {
+                stateMachine.transition(task, MAIN_CHAIN.get(i), operator);
+            }
+        } else {
+            stateMachine.transition(task, next, operator);
+        }
         jdbcTemplate.update(
                 "UPDATE process_task SET status = ? WHERE id = ?", task.getStatus().name(), taskId);
     }
@@ -202,5 +325,24 @@ public class PipelineOrchestrator {
                     taskId, stepName, durationMsInt, snapshotKey);
             throw ex;
         }
+    }
+
+    /** 续跑目标任务不存在（由 PipelineController 映射为 404 40403）。 */
+    public static class PipelineTaskNotFoundException extends RuntimeException {
+
+        public PipelineTaskNotFoundException(String message) {
+            super(message);
+        }
+    }
+
+    /** 续跑目标任务状态冲突（由 PipelineController 映射为 409 40902）。 */
+    public static class PipelineTaskConflictException extends RuntimeException {
+
+        public PipelineTaskConflictException(String message) {
+            super(message);
+        }
+    }
+
+    private record TaskRow(Long dataRecordId, String traceId, String status) {
     }
 }
