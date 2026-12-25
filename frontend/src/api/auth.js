@@ -37,6 +37,12 @@ function toStringList(value) {
   return value.filter((item) => typeof item === 'string')
 }
 
+const VALID_TIERS = new Set(['TOP', 'UPPER', 'LOWER'])
+
+function normalizeTier(value) {
+  return typeof value === 'string' && VALID_TIERS.has(value) ? value : ''
+}
+
 function normalizeUser(source) {
   if (!source || typeof source !== 'object') return null
   return {
@@ -45,6 +51,7 @@ function normalizeUser(source) {
     roles: toStringList(source.roles),
     permissions: toStringList(source.permissions),
     expiresAt: source.expiresAt ?? null,
+    tier: normalizeTier(source.tier),
   }
 }
 
@@ -67,9 +74,12 @@ export async function login(username, password) {
 
 /**
  * GET /api/auth/me using the stored bearer token.
+ * Preserves all profile fields and normalizes tier to TOP / UPPER / LOWER / ''.
  */
-export function fetchMe() {
-  return get('/auth/me')
+export async function fetchMe() {
+  const data = await get('/auth/me')
+  if (!data || typeof data !== 'object') return data
+  return { ...data, tier: normalizeTier(data.tier) }
 }
 
 /**

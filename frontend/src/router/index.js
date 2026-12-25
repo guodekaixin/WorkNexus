@@ -10,6 +10,7 @@ import AgentView from '../views/AgentView.vue'
 import LoginView from '../views/LoginView.vue'
 import WelcomeView from '../views/WelcomeView.vue'
 import DashboardView from '../views/DashboardView.vue'
+import ConsoleView from '../views/ConsoleView.vue'
 import { authStore, initAuth } from '../stores/auth'
 import { getBootstrapState } from '../api/bootstrap'
 
@@ -40,6 +41,15 @@ const routes = [
       title: '总览',
       phase: 'W10-1',
       note: '提效看板（效率 KPI）与最近审计记录。',
+    },
+  },
+  {
+    path: '/console',
+    name: 'console',
+    component: ConsoleView,
+    meta: {
+      title: '顶级控制台',
+      requiresTier: 'TOP',
     },
   },
   {
@@ -138,6 +148,12 @@ router.beforeEach(async (to) => {
   // /welcome and /login are always reachable: welcome showcases the product,
   // login handles both first-time setup and regular sign-in.
   if (to.path === '/welcome' || to.path === '/login') return true
+  if (to.meta && to.meta.requiresTier === 'TOP') {
+    const tier = authStore.user && authStore.user.tier
+    // Only TOP accounts may enter; demo mode and unauthenticated visitors are
+    // redirected back to the dashboard route (which then applies the login flow).
+    if (tier !== 'TOP') return { path: '/' }
+  }
   if (authStore.isAuthenticated || authStore.demoMode) return true
 
   // First visit on an uninitialized system goes to /welcome; otherwise to

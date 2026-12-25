@@ -11,6 +11,13 @@ const displayName = computed(() => {
   return (authStore.user && authStore.user.username) || '未登录'
 })
 
+const tierLabel = computed(() => {
+  if (authStore.demoMode) return '演示'
+  const tier = authStore.user && authStore.user.tier
+  const labels = { TOP: '顶级', UPPER: '上级', LOWER: '下级' }
+  return labels[tier] || ''
+})
+
 async function handleLogout() {
   logoutAction()
   // Let the auth-state watcher's session-expiry redirect settle first so the
@@ -48,6 +55,17 @@ const navGroups = [
     ],
   },
 ]
+
+const visibleNavGroups = computed(() => {
+  if (!(authStore.user && authStore.user.tier === 'TOP')) return navGroups
+  return [
+    ...navGroups,
+    {
+      label: '顶级管理',
+      items: [{ to: '/console', label: '顶级控制台' }],
+    },
+  ]
+})
 
 const pageTitle = computed(() => (route.meta && route.meta.title) || '总览')
 
@@ -154,7 +172,7 @@ onBeforeUnmount(() => {
       </div>
 
       <nav class="sidebar-nav" aria-label="主导航">
-        <div v-for="group in navGroups" :key="group.label" class="nav-group">
+        <div v-for="group in visibleNavGroups" :key="group.label" class="nav-group">
           <p class="nav-group-label">{{ group.label }}</p>
           <ul class="nav-list">
             <li v-for="item in group.items" :key="item.to">
@@ -198,6 +216,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="user-area">
+          <span v-if="tierLabel" class="user-tier">{{ tierLabel }}</span>
           <span class="user-name" :title="displayName">{{ displayName }}</span>
           <button
             type="button"
@@ -475,6 +494,18 @@ onBeforeUnmount(() => {
   min-width: 0;
   padding-left: 12px;
   border-left: 1px solid var(--color-border);
+}
+
+.user-tier {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--color-accent-soft);
+  color: var(--color-primary);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .user-name {
