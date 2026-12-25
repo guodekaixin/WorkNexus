@@ -1,5 +1,6 @@
 package com.worknexus.pipeline;
 
+import com.worknexus.domain.event.ReviewCorrectedEvent;
 import com.worknexus.infra.vector.VectorStoreService;
 import com.worknexus.pipeline.chat.SystemMessageService;
 import java.sql.PreparedStatement;
@@ -8,6 +9,7 @@ import java.sql.Types;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
@@ -28,14 +30,17 @@ public class ReviewService {
     private final JdbcTemplate jdbcTemplate;
     private final SystemMessageService systemMessageService;
     private final VectorStoreService vectorStoreService;
+    private final ApplicationEventPublisher eventPublisher;
 
     public ReviewService(
             JdbcTemplate jdbcTemplate,
             SystemMessageService systemMessageService,
-            VectorStoreService vectorStoreService) {
+            VectorStoreService vectorStoreService,
+            ApplicationEventPublisher eventPublisher) {
         this.jdbcTemplate = jdbcTemplate;
         this.systemMessageService = systemMessageService;
         this.vectorStoreService = vectorStoreService;
+        this.eventPublisher = eventPublisher;
     }
 
     public List<ReviewItem> listPending(String status) {
@@ -94,6 +99,8 @@ public class ReviewService {
 
         systemMessageService.post(
                 "REVIEW", reviewId, "复核结果：复核单 " + reviewId + " 已改判为人工结果");
+        eventPublisher.publishEvent(
+                new ReviewCorrectedEvent(reviewId, review.documentId(), correctedCategoryId));
 
         return new SubmitResult(STATUS_HANDLED, evalDatasetId);
     }

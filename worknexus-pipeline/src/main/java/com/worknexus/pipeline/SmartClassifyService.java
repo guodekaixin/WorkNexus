@@ -1,11 +1,13 @@
 package com.worknexus.pipeline;
 
+import com.worknexus.domain.event.ClassifiedEvent;
 import com.worknexus.domain.pipeline.ParsedDoc;
 import com.worknexus.pipeline.agent.ModelGateway;
 import com.worknexus.pipeline.agent.ModelGateway.ClassifyResult;
 import java.math.BigDecimal;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
@@ -31,18 +33,21 @@ public class SmartClassifyService {
     private final ClassifyStage classifyStage;
     private final ModelGateway modelGateway;
     private final ProgressHub progressHub;
+    private final ApplicationEventPublisher eventPublisher;
 
     public SmartClassifyService(
             JdbcTemplate jdbcTemplate,
             ParseStage parseStage,
             ClassifyStage classifyStage,
             ModelGateway modelGateway,
-            ProgressHub progressHub) {
+            ProgressHub progressHub,
+            ApplicationEventPublisher eventPublisher) {
         this.jdbcTemplate = jdbcTemplate;
         this.parseStage = parseStage;
         this.classifyStage = classifyStage;
         this.modelGateway = modelGateway;
         this.progressHub = progressHub;
+        this.eventPublisher = eventPublisher;
     }
 
     public SmartClassifyResult classify(Long dataRecordId, String traceId) {
@@ -123,6 +128,8 @@ public class SmartClassifyService {
                 "UPDATE process_task SET status = 'DONE', finished_at = NOW() WHERE id = ?",
                 taskId);
         progressHub.publish(taskId, "CLASSIFY", 100);
+        eventPublisher.publishEvent(new ClassifiedEvent(
+                taskId, ref.documentId(), categoryId, basisType, confidence));
         return new SmartClassifyResult(categoryId, basisType, confidence, false);
     }
 

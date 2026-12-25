@@ -206,6 +206,8 @@ JSON-RPC 2.0 子集，统一入口：`POST /mcp`，请求体包含 `jsonrpc`、`
 | 403 | `code="40303"`，`message="禁止下级向上级下发文档"` | 下发方向校验拒绝 | `POST /api/documents/{id}/distribute` 源用户为目标用户的下级（组织树或角色树判定），同时写入 `DISTRIBUTE_DIRECTION_DENIED` 审计 |
 | 409 | `{"message": "回归阻断：..."}` | 评测回归阻断 | `POST /api/eval/runs` 本次保真度低于最新基线超过容差 0.02，事务回滚 |
 | 409 | `code="40901"`，`message="顶级账户已存在"` | 顶级账户唯一约束 | `POST /api/bootstrap/top-admin` 已存在 `is_top_admin=1` 的用户时拒绝重复创建 |
+| 404 | `code="40401"`，`message="通知不存在"` | 通知不存在或非本人 | `POST /api/notifications/{id}/read` 找不到通知或通知不属于当前用户 |
+| 404 | `code="40402"`，`message="帖子不存在或不可见"` | 帖子不存在或不可见 | 论坛帖子详情、评论、点赞、取消点赞对不存在或当前用户不可见的帖子统一返回 404 `40402` |
 | 400 | `code="40001"`，`message=...` | 参数错误 | JSON 非法、必填字段缺失、枚举/范围非法（如 `itemsJson`/`attachmentsJson` 非 JSON 数组、`progress` 超出 0-100、无效 `mode`/`status`、`expiresAt` 格式错误等）；`POST /api/audit-logs/cross-scope-read` 的参数错误返回 `{"error": "..."}`；`POST /api/bootstrap/top-admin` 用户名为空/长度不在 3-64 或口令为空/不足 8 位；F3 控制台分发/启停/审批参数与状态非法（含 `tier=TOP`、停用顶级账户、审批单不存在或已处理） |
 | 403 | `code="40304"`，`message="权限不足"` | 权限不足 | 已认证但缺少接口所需权限，如 UPPER/LOWER 访问 `/api/console/**` 或 `POST /api/approvals/{id}/decision` |
 
@@ -255,7 +257,7 @@ JSON-RPC 2.0 子集，统一入口：`POST /mcp`，请求体包含 `jsonrpc`、`
 | `user:manage` / `role:manage` | `/api/users/**` 或 `/api/user/**` / `/api/roles/**` 或 `/api/role/**`（管理端点保留映射） |
 | `top:console` | `/api/console/**`（任意方法）、`POST /api/approvals/{id}/decision` |
 
-已认证但缺少所需权限返回 403 `{"code":"40304","message":"权限不足"}`。`top:console` 由 V7 迁移写入并授予 `code=CEO` 角色；UPPER/LOWER 访问 `/api/console/**` 或审批决定接口均返回 403 `40304`。
+已认证但缺少所需权限返回 403 `{"code":"40304","message":"权限不足"}`。`top:console` 由 V7 迁移写入并授予 `code=CEO` 角色；UPPER/LOWER 访问 `/api/console/**` 或审批决定接口均返回 403 `40304`。`/api/notifications/**` 与 `/api/forum/**` 不新增权限码，仅要求已登录。
 
 ## 13. 顶级控制台与审批（F3）
 
@@ -286,3 +288,55 @@ F3 错误场景汇总：
 | 400 | `40001` | 创建账号参数非法（用户名长度、重复用户名、口令长度、`tier=TOP` 或非 `UPPER/LOWER`、部门不存在）、停用顶级账户或本人、审批 `applyType`/`decision` 非法、审批单不存在或已处理 |
 | 403 | `40304` | UPPER/LOWER 访问 `/api/console/**`、创建控制台账号、调用审批决定接口 |
 | 401 | `40100` | 账号被停用（`status=DISABLED`）后登录；停用后旧令牌访问任意受保护接口 |
+
+## 14. 社交论坛与通知中心（F4）
+
+所有接口需有效 Bearer 令牌；`/api/notifications/**` 与 `/api/forum/**` 仅要求已登录，不新增权限码。返回中的 `createdAt` 均为 ISO 文本（与 `ConsoleService` 一致）。
+
+### 论坛 ForumController
+
+可见性规则（服务层统一判定，列表、详情、评论、点赞、搜索全部使用同一套判定）：
+
+| 可见性 | 可见范围 |
+| --- | --- |
+| `COMPANY` | 所有登录用户可见 |
+| `DEPT` | 帖子作者与查看者处于同一部门子树（`dept` 表自顶向下包含自身），且查看者层级权重不低于作者（TOP=3、UPPER=2、LOWER=1）；上级能看到下级树内动态，下级看不到上级的 DEPT 帖 |
+| `PRIVATE` | 仅作者本人可见 |
+
+不可见时：详情、评论、点赞、取消点赞统一返回 404 `{"code":"40402","message":"帖子不存在或不可见"}`（不泄露存在性）；列表中直接不返回该帖。
+
+| 方法 | 路径 | 请求体 / 查询参数 | 说明 |
+| --- | --- | --- | --- |
+| GET | `/api/forum/topics` | 无 | 返回话题列表 `[{id, name, description, postCount}]`，`postCount` 为当前用户可见的帖子数；默认话题由 V8 迁移写入：`1 公告`、`2 技术交流`、`3 工作日常` |
+| GET | `/api/forum/posts` | Query：`topicId?`、`q?`、`page=1`、`size=20` | 返回 `{items:[PostSummary], total, page, size}`；按 `id DESC` 排序；`q` 非空时对 `post.title`、`post.content` 做不区分大小写的 LIKE 匹配；结果先过可见性过滤再分页；分页参数非法回落 page=1、size=20，size 上限 100。`PostSummary` 字段：`id, topicId, topicName, authorId, authorName, authorTier, title, excerpt(前 140 字符), visibility, commentCount, likeCount, likedByMe, createdAt`；`authorName` 取 `user.real_name`，为空时取 `user.username` |
+| POST | `/api/forum/posts` | Body：`{topicId?, title, content, visibility?}` | 发帖返回 201 + `PostDetail`（`comments` 为空数组）；校验 `title` 非空且 <=200、`content` 非空且 <=20000、`visibility` 为空默认 `COMPANY` 且只接受 `COMPANY/DEPT/PRIVATE`、`topicId` 非空时必须存在，失败返回 400 `40001` |
+| GET | `/api/forum/posts/{id}` | Path：`id`(postId) | 返回 `PostDetail` = `PostSummary` 字段 + `content`（完整正文）+ `comments:[{id, authorId, authorName, authorTier, content, createdAt}]`（按 `id ASC`）；不可见或不存在返回 404 `40402` |
+| POST | `/api/forum/posts/{id}/comments` | Body：`{content}` | 发表评论返回 201 + `{id, postId, authorId, authorName, authorTier, content, createdAt}`；`content` 非空且 <=2000，否则 400 `40001`；帖子不可见返回 404 `40402`；评论内容中匹配 `@用户名`（正则 `@([A-Za-z0-9_.-]{2,32})`）时，对每个能查到且不是评论者本人的用户写一条 `MENTION` 通知（同一评论重复 @ 同一人只写一条），title 为 `{评论者姓名} 在帖子「{帖子标题}」中提到了你`，payload 为 `{"postId":..,"commentId":..,"fromUserId":..,"fromName":".."}` |
+| POST | `/api/forum/posts/{id}/like` | 无 | 点赞，返回 `{liked:true, likeCount}`；重复点赞幂等，`likeCount` 由 `COUNT(*)` 实时统计；帖子不可见返回 404 `40402` |
+| DELETE | `/api/forum/posts/{id}/like` | 无 | 取消点赞，返回 `{liked:false, likeCount}`；重复取消幂等；帖子不可见返回 404 `40402` |
+
+### 通知中心 NotificationController
+
+| 方法 | 路径 | 请求体 / 查询参数 | 说明 |
+| --- | --- | --- | --- |
+| GET | `/api/notifications` | Query：`unreadOnly=false`、`page=1`、`size=20` | 返回 `{items:[NotificationItem], unreadCount, total}`；按 `id DESC` 排序；`NotificationItem` 字段：`id, type, title, payload, read(boolean), createdAt`；`payload` 按原始 JSON 结构返回（不二次转义）；分页参数非法回落 page=1、size=20，size 上限 100；`total` 为当前筛选条件下的总条数 |
+| GET | `/api/notifications/unread-count` | 无 | 返回 `{unreadCount}` |
+| POST | `/api/notifications/{id}/read` | Path：`id`(notificationId) | 仅能标记自己的通知为已读，返回 `{id, read:true, unreadCount}`；不存在或非本人返回 404 `{"code":"40401","message":"通知不存在"}` |
+| POST | `/api/notifications/read-all` | 无 | 当前用户全部未读标记为已读，返回 `{updated, unreadCount:0}` |
+
+通知事件监听（`NotificationEventListener`）：以当前请求用户 `CurrentUser` 为接收人写入 `notification`，无当前用户时跳过，监听器异常吞掉并记录 warn 日志，不影响业务流程。
+
+| 领域事件 | 通知 type | 通知 title | payload |
+| --- | --- | --- | --- |
+| `ReconstructFinishedEvent(taskId, documentId)` | `PIPELINE_RECONSTRUCTED` | `文档重构完成：任务 {taskId}` | `{"taskId":..,"documentId":..,"postId":null}` |
+| `ClassifiedEvent(taskId, documentId, categoryId, basisType, confidence)` | `DOC_CLASSIFIED` | `文档分类完成：分类 {categoryId}` | `{"taskId":..,"documentId":..,"categoryId":..,"basisType":".."}` |
+| `ReviewCorrectedEvent(reviewId, documentId, correctedCategoryId)` | `REVIEW_CORRECTED` | `复核已改判：复核单 {reviewId}` | `{"reviewId":..,"documentId":..,"correctedCategoryId":..}` |
+
+F4 错误场景汇总：
+
+| HTTP 状态 | 错误码 | 场景 |
+| --- | --- | --- |
+| 400 | `40001` | 发帖/评论参数非法（标题或正文为空、长度超限、`visibility` 非 `COMPANY/DEPT/PRIVATE`、`topicId` 不存在） |
+| 404 | `40401` | 通知不存在或不属于当前用户 |
+| 404 | `40402` | 帖子不存在或当前用户不可见（详情、评论、点赞、取消点赞） |
+| 401 | `40100` | 未携带有效 Bearer 令牌 |

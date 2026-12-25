@@ -1,6 +1,8 @@
 package com.worknexus.pipeline;
 
 import com.worknexus.domain.agent.TriggerReason;
+import com.worknexus.domain.event.ClassifiedEvent;
+import com.worknexus.domain.event.ReconstructFinishedEvent;
 import com.worknexus.domain.pipeline.ParsedDoc;
 import com.worknexus.domain.pipeline.ValidateResult;
 import com.worknexus.domain.state.PipelineCode;
@@ -13,6 +15,7 @@ import com.worknexus.pipeline.chat.SystemMessageService;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.util.function.Supplier;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
@@ -40,6 +43,7 @@ public class PipelineOrchestrator {
     private final AgentRuntime agentRuntime;
     private final SnapshotService snapshotService;
     private final SystemMessageService systemMessageService;
+    private final ApplicationEventPublisher eventPublisher;
     private final TaskStateMachine stateMachine = new TaskStateMachine();
 
     public PipelineOrchestrator(
@@ -52,7 +56,8 @@ public class PipelineOrchestrator {
             ProgressHub progressHub,
             AgentRuntime agentRuntime,
             SnapshotService snapshotService,
-            SystemMessageService systemMessageService) {
+            SystemMessageService systemMessageService,
+            ApplicationEventPublisher eventPublisher) {
         this.jdbcTemplate = jdbcTemplate;
         this.parseStage = parseStage;
         this.reconstructStage = reconstructStage;
@@ -63,10 +68,13 @@ public class PipelineOrchestrator {
         this.agentRuntime = agentRuntime;
         this.snapshotService = snapshotService;
         this.systemMessageService = systemMessageService;
+        this.eventPublisher = eventPublisher;
     }
 
     public Long runFullPipeline(Long dataRecordId, String traceId) {
         Long taskId = insertProcessTask(dataRecordId, traceId);
+        Long documentId = jdbcTemplate.queryForObject(
+                "SELECT document_id FROM data_record WHERE id = ?", Long.class, dataRecordId);
 
         transition(taskId, TaskStatus.PARSING);
         ParsedDoc parsed = runStep(taskId, "PARSE", 20, () -> parseStage.parse(dataRecordId));
@@ -74,6 +82,7 @@ public class PipelineOrchestrator {
         transition(taskId, TaskStatus.AGENT_RECONSTRUCTING);
         String reconstructed = runStep(
                 taskId, "RECONSTRUCT", 40, () -> reconstructStage.reconstruct(parsed, taskId));
+        eventPublisher.publishEvent(new ReconstructFinishedEvent(taskId, documentId));
 
         transition(taskId, TaskStatus.VALIDATING);
         ValidateResult validateResult = runStep(
@@ -96,6 +105,8 @@ public class PipelineOrchestrator {
         transition(taskId, TaskStatus.CLASSIFYING);
         ClassifyStage.Result classification = runStep(
                 taskId, "CLASSIFY", 80, () -> classifyStage.classify(parsed));
+        eventPublisher.publishEvent(new ClassifiedEvent(
+                taskId, documentId, classification.categoryId(), "RULE", classification.confidence()));
 
         transition(taskId, TaskStatus.ARCHIVED);
         runStep(taskId, "ARCHIVE", 100, () -> archiveStage.archive(parsed, classification));
