@@ -4,6 +4,7 @@ import com.worknexus.api.auth.CurrentUser;
 import com.worknexus.domain.event.ClassifiedEvent;
 import com.worknexus.domain.event.ReconstructFinishedEvent;
 import com.worknexus.domain.event.ReviewCorrectedEvent;
+import com.worknexus.domain.event.TaskOverdueEvent;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.slf4j.Logger;
@@ -89,6 +90,23 @@ public class NotificationEventListener {
                     objectMapper.writeValueAsString(payload));
         } catch (Exception ex) {
             log.warn("failed to write notification for ReviewCorrectedEvent", ex);
+        }
+    }
+
+    @EventListener
+    public void onTaskOverdue(TaskOverdueEvent event) {
+        try {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("assignmentId", event.getAssignmentId());
+            payload.put("dueAt", event.getDueAt() == null ? null : event.getDueAt().toString());
+            payload.put("postId", null);
+            notificationService.insert(
+                    event.getAssigneeId(),
+                    "TASK_OVERDUE",
+                    truncate("任务已逾期：" + event.getTitle()),
+                    objectMapper.writeValueAsString(payload));
+        } catch (Exception ex) {
+            log.warn("failed to write notification for TaskOverdueEvent", ex);
         }
     }
 

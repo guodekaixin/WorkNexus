@@ -1,5 +1,6 @@
 package com.worknexus.api.auth;
 
+import com.worknexus.api.common.PhoneCipher;
 import com.worknexus.common.TraceContext;
 import com.worknexus.infra.rbac.CeoInitializer;
 import java.sql.PreparedStatement;
@@ -28,10 +29,13 @@ public class BootstrapService {
 
     private final JdbcTemplate jdbcTemplate;
     private final CeoInitializer ceoInitializer;
+    private final PhoneCipher phoneCipher;
 
-    public BootstrapService(JdbcTemplate jdbcTemplate, CeoInitializer ceoInitializer) {
+    public BootstrapService(
+            JdbcTemplate jdbcTemplate, CeoInitializer ceoInitializer, PhoneCipher phoneCipher) {
         this.jdbcTemplate = jdbcTemplate;
         this.ceoInitializer = ceoInitializer;
+        this.phoneCipher = phoneCipher;
     }
 
     /**
@@ -51,6 +55,9 @@ public class BootstrapService {
         String username = validateUsername(request == null ? null : request.username());
         String password = validatePassword(request == null ? null : request.password());
         String realName = normalizeRealName(request == null ? null : request.realName());
+        String phone = request == null ? null : request.phone();
+        String phoneMasked = PhoneCipher.mask(phone);
+        byte[] phoneEncrypted = phoneCipher.encrypt(phone);
 
         if (existsTopAdmin(null)) {
             throw topAdminExists();
@@ -60,7 +67,8 @@ public class BootstrapService {
         Long deptId = ceoInitializer.ensureRootDept();
         Long userId;
         try {
-            userId = insertTopAdminUser(username, realName, deptId, PasswordHasher.hash(password));
+            userId = insertTopAdminUser(
+                    username, realName, deptId, PasswordHasher.hash(password), phoneMasked, phoneEncrypted);
         } catch (DuplicateKeyException ex) {
             if (existsTopAdmin(null)) {
                 throw topAdminExists();
@@ -90,18 +98,23 @@ public class BootstrapService {
         return count != null && count > 0;
     }
 
-    private Long insertTopAdminUser(String username, String realName, Long deptId, String passwordHash) {
+    private Long insertTopAdminUser(
+            String username, String realName, Long deptId, String passwordHash,
+            String phoneMasked, byte[] phoneEncrypted) {
         KeyHolder keyHolder = new GeneratedKeyHolder();
         jdbcTemplate.update(connection -> {
             PreparedStatement ps = connection.prepareStatement(
                     "INSERT INTO `user` (username, real_name, dept_id, status, password_hash, "
-                            + "is_top_admin, created_at) VALUES (?, ?, ?, ?, ?, 1, NOW())",
+                            + "phone, phone_cipher, is_top_admin, created_at) "
+                            + "VALUES (?, ?, ?, ?, ?, ?, ?, 1, NOW())",
                     Statement.RETURN_GENERATED_KEYS);
             ps.setString(1, username);
             ps.setString(2, realName);
             ps.setLong(3, deptId);
             ps.setString(4, USER_ACTIVE);
             ps.setString(5, passwordHash);
+            ps.setString(6, phoneMasked);
+            ps.setBytes(7, phoneEncrypted);
             return ps;
         }, keyHolder);
         Number key = keyHolder.getKey();

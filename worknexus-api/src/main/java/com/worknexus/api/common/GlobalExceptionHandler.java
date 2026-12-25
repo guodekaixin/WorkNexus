@@ -29,4 +29,28 @@ public class GlobalExceptionHandler {
         body.put("message", ex.getMessage());
         return ResponseEntity.badRequest().body(body);
     }
+
+    @ExceptionHandler(ApiConflictException.class)
+    public ResponseEntity<Map<String, Object>> handleConflict(ApiConflictException ex) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("code", "40902");
+        body.put("message", ex.getMessage());
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(body);
+    }
+
+    @ExceptionHandler(ApiDuplicateException.class)
+    public ResponseEntity<Map<String, Object>> handleDuplicate(ApiDuplicateException ex) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("code", "40903");
+        body.put("message", ex.getMessage());
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(body);
+    }
+
+    @ExceptionHandler(ApiNotFoundException.class)
+    public ResponseEntity<Map<String, Object>> handleNotFound(ApiNotFoundException ex) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("code", "40403");
+        body.put("message", ex.getMessage());
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(body);
+    }
 }

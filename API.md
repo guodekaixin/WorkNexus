@@ -392,3 +392,56 @@ F5 错误码汇总（`/api/assistant/**` 仅要求已登录，未携带有效令
 | 400 | `40001` | 参数非法：会话标题超 120 字符；提问 `content` 为空或超 2000 字符；提交缺少 `fileAssetId` 与 `text` 或 `text` 为空/超 10000 字符；改判缺少分类或 `correctedCategoryId` 不存在、`correctedCategoryName` 超 64 字符；`humanPayload` 非 JSON 对象 |
 | 404 | `40403` | 会话、处理结果、文件资产不存在或不属于当前用户（非本人一律不泄露存在性，TOP 也不能访问他人助手会话/结果） |
 | 409 | `40902` | 结果当前状态不是 `PENDING_CONFIRM`（重复采纳/改判/驳回）或改判/驳回时复核单已处理 |
+
+## 16. 个人空间、资料库与治理补齐（F6）
+
+新增迁移 `V10__f6_me_export.sql`：`eval_dataset.frozen`、`task_assignment.overdue_notified`、`export_request` 表。手机号采用 AES/GCM 加密：`user.phone_cipher` 存二进制密文，`user.phone` 仅存 `138****5678` 脱敏值；密钥取 `worknexus.phone.cipher-key`（环境变量 `PHONE_CIPHER_KEY`）。
+
+### 个人空间
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/me/profile` | `{userId, username, realName, tier, deptId, deptName, phoneMasked, email, roles}` |
+| GET | `/api/me/phone` | `{phone}` 解密完整手机号并写 `PHONE_DECRYPT` 审计（data_scope `SELF`） |
+| GET | `/api/me/profile-views?limit=50` | 谁看过我的信息：来自 `audit_log` 中 `action='CROSS_SCOPE_READ'`、`target_type='USER'`、`target_id=当前用户` 的记录 |
+| GET | `/api/me/tasks` | `{counts:{todo,doing,done,blocked,overdue}, items:[...]}`：本人分派任务，未完成优先、截止时间升序 |
+| GET | `/api/profiles/{id}?purpose=` | 查看他人名片；本人返回且不写审计；他人必须提供非空 `purpose`，TOP 可看全员（scope `ALL`），UPPER 仅可看本部门子树（scope `DEPT_TREE`），LOWER 拒绝 403 `40304`；成功后写 `CROSS_SCOPE_READ` 审计 |
+
+### 导出二次确认
+
+| 方法 | 路径 | 请求体 | 说明 |
+| --- | --- | --- | --- |
+| POST | `/api/exports` | `{resource:'MY_FILES'\|'MY_TASKS', format?:'CSV', purpose?}` | 201 `{exportId, resource, format, status:'PENDING_CONFIRM', rowCount, expiresAt}`；有效期 10 分钟 |
+| POST | `/api/exports/{id}/confirm` | 无 | 200 `{exportId, status:'CONFIRMED', fileName, rowCount, content}`；首次确认写 `DATA_EXPORT` 单独审计（data_scope `SELF`），重复确认或过期 409 `40902` |
+| POST | `/api/exports/{id}/cancel` | 无 | 仅 `PENDING_CONFIRM` 可撤销，否则 409 `40902` |
+| GET | `/api/exports` | 无 | 本人最近 50 条导出请求 |
+
+### 个人资料库
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/library/files` | 我上传的文件（file_asset.uploader_id=本人） |
+| GET | `/api/library/shared` | 共享给我（有效 document_acl + 待接收/已接收 document_distribution 合并） |
+| GET | `/api/library/distributions` | 我发起的下发 |
+| GET | `/api/library/assistant-outputs` | 我的助手产出（assistant_result） |
+
+### 顶级管理（`/api/console/**`，仅 `top:console`）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET/POST/PUT/DELETE | `/api/console/categories`、`/api/console/categories/{id}` | 分类树维护；同级重名/被文档或有子分类引用时 409 `40903` |
+| GET/POST/DELETE | `/api/console/tags`、`/api/console/tags/{id}` | 标签维护；重名 409 `40903` |
+| POST | `/api/console/documents/{id}/tags` | `{tagIds:[...]}` 全量替换文档标签 |
+| GET | `/api/console/eval/dataset` | `{total, holdout, frozen, runs}` |
+| POST | `/api/console/eval/holdout/freeze` | `{ratio?}` 默认 0.2（范围 0.05-0.5），冻结 `ceil(total*ratio)` 条未冻结样本，`is_holdout=1, frozen=1` |
+| POST | `/api/console/eval/holdout/unfreeze` | 清除全部冻结标记 |
+
+冻结样本不参与 `EvalService.loadSamples(false)` 常规调参跑批，仅在 `holdoutOnly=true` 时使用。
+
+### TaskOverdue 事件与断点续跑口径
+
+`TaskOverdueEvent` 由 `TaskOverdueService.scan()` 定时（每 10 分钟）或 `POST /api/tasks/overdue/scan`（需 `task:write`）触发，扫描逾期未回执且 `overdue_notified=0` 的分派并发布事件，`NotificationEventListener` 写入 `TASK_OVERDUE` 通知。
+
+流水线断点续跑未实现：五个 Stage 的中间产物（ParsedDoc / 重构文本 / 分类结果）仅在内存传递，步骤快照未定义可逆反序列化，需改造各 Stage 输入输出后方可实现，列入后续 backlog。
+
+F6 错误码：`400 40001`（参数非法）、`403 40304`（越权查看名片或访问控制台）、`404 40403`（资源不属于本人）、`409 40902`（导出状态冲突）、`409 40903`（分类/标签重名或存在引用）。

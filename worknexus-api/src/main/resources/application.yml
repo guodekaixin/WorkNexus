@@ -68,3 +68,5 @@ worknexus:
     secret: ${AUTH_SECRET:}
     token-ttl-ms: 7200000
     bootstrap-password: ${AUTH_BOOTSTRAP_PASSWORD:}
+  phone:
+    cipher-key: ${PHONE_CIPHER_KEY:dev-default-not-a-real-key}

@@ -105,6 +105,9 @@ public class EvalService {
         String sql = "SELECT id, doc_id, gold_payload, gold_category_id FROM eval_dataset";
         if (holdoutOnly) {
             sql += " WHERE is_holdout = 1";
+        } else {
+            // 冻结保留集不参与常规调参跑批，仅在 holdoutOnly 评估中使用
+            sql += " WHERE COALESCE(frozen, 0) = 0";
         }
         sql += " ORDER BY id";
         return jdbcTemplate.query(sql, (rs, rowNum) -> new EvalSample(

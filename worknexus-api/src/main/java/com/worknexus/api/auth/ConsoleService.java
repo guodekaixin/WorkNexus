@@ -1,5 +1,6 @@
 package com.worknexus.api.auth;
 
+import com.worknexus.api.common.PhoneCipher;
 import com.worknexus.common.TraceContext;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
@@ -37,11 +38,14 @@ public class ConsoleService {
 
     private final JdbcTemplate jdbcTemplate;
     private final ApprovalService approvalService;
+    private final PhoneCipher phoneCipher;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
-    public ConsoleService(JdbcTemplate jdbcTemplate, ApprovalService approvalService) {
+    public ConsoleService(
+            JdbcTemplate jdbcTemplate, ApprovalService approvalService, PhoneCipher phoneCipher) {
         this.jdbcTemplate = jdbcTemplate;
         this.approvalService = approvalService;
+        this.phoneCipher = phoneCipher;
     }
 
     public Summary summary() {
@@ -109,6 +113,9 @@ public class ConsoleService {
         String tier = validateTier(request.tier());
         String roleCode = TIER_UPPER.equals(tier) ? "VP" : "STAFF";
         Long deptId = resolveDeptId(request.deptId());
+        String phone = request.phone();
+        String phoneMasked = PhoneCipher.mask(phone);
+        byte[] phoneEncrypted = phoneCipher.encrypt(phone);
 
         Integer existing = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM `user` WHERE username = ?", Integer.class, username);
@@ -126,7 +133,8 @@ public class ConsoleService {
 
         Long userId;
         try {
-            userId = insertUser(username, realName, deptId, PasswordHasher.hash(password));
+            userId = insertUser(username, realName, deptId, PasswordHasher.hash(password),
+                    phoneMasked, phoneEncrypted);
         } catch (DuplicateKeyException ex) {
             throw new IllegalArgumentException("用户名已存在");
         }
@@ -220,18 +228,23 @@ public class ConsoleService {
         return result;
     }
 
-    private Long insertUser(String username, String realName, Long deptId, String passwordHash) {
+    private Long insertUser(
+            String username, String realName, Long deptId, String passwordHash,
+            String phoneMasked, byte[] phoneEncrypted) {
         KeyHolder keyHolder = new GeneratedKeyHolder();
         jdbcTemplate.update(connection -> {
             PreparedStatement ps = connection.prepareStatement(
                     "INSERT INTO `user` (username, real_name, dept_id, status, password_hash, "
-                            + "is_top_admin, created_at) VALUES (?, ?, ?, ?, ?, NULL, NOW())",
+                            + "phone, phone_cipher, is_top_admin, created_at) "
+                            + "VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NOW())",
                     Statement.RETURN_GENERATED_KEYS);
             ps.setString(1, username);
             ps.setString(2, realName);
             ps.setLong(3, deptId);
             ps.setString(4, USER_ACTIVE);
             ps.setString(5, passwordHash);
+            ps.setString(6, phoneMasked);
+            ps.setBytes(7, phoneEncrypted);
             return ps;
         }, keyHolder);
         Number key = keyHolder.getKey();
@@ -370,7 +383,7 @@ public class ConsoleService {
     }
 
     public record CreateUserRequest(
-            String username, String password, String realName, String tier, Long deptId) {
+            String username, String password, String realName, String tier, Long deptId, String phone) {
     }
 
     public record StatusRequest(String status) {
