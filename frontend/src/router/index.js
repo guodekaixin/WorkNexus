@@ -8,10 +8,20 @@ import AuditView from '../views/AuditView.vue'
 import EvalView from '../views/EvalView.vue'
 import AgentView from '../views/AgentView.vue'
 import LoginView from '../views/LoginView.vue'
+import WelcomeView from '../views/WelcomeView.vue'
 import DashboardView from '../views/DashboardView.vue'
 import { authStore, initAuth } from '../stores/auth'
+import { getBootstrapState } from '../api/bootstrap'
 
 const routes = [
+  {
+    path: '/welcome',
+    name: 'welcome',
+    component: WelcomeView,
+    meta: {
+      title: '欢迎',
+    },
+  },
   {
     path: '/login',
     name: 'login',
@@ -124,10 +134,25 @@ const router = createRouter({
 
 initAuth()
 
-router.beforeEach((to) => {
-  // /login is always reachable so users can sign in or enter demo mode.
-  if (to.path === '/login') return true
+router.beforeEach(async (to) => {
+  // /welcome and /login are always reachable: welcome showcases the product,
+  // login handles both first-time setup and regular sign-in.
+  if (to.path === '/welcome' || to.path === '/login') return true
   if (authStore.isAuthenticated || authStore.demoMode) return true
+
+  // First visit on an uninitialized system goes to /welcome; otherwise to
+  // /login. If the state check fails, treat the system as initialized so the
+  // login page (and its demo mode) stays reachable.
+  let initialized = true
+  try {
+    const state = await getBootstrapState()
+    initialized = Boolean(state && state.initialized)
+  } catch {
+    initialized = true
+  }
+  if (!initialized) {
+    return { path: '/welcome' }
+  }
   return {
     path: '/login',
     query: { redirect: to.fullPath },

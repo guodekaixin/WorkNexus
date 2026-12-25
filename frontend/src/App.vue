@@ -2,12 +2,11 @@
 import { computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppShell from './components/AppShell.vue'
-import LoginView from './views/LoginView.vue'
 import { authStore, initAuth } from './stores/auth'
 
 const route = useRoute()
 const router = useRouter()
-const isLoginRoute = computed(() => route.path === '/login')
+const isLoginRoute = computed(() => route.path === '/login' || route.path === '/welcome')
 
 initAuth()
 
@@ -16,7 +15,7 @@ initAuth()
 watch(
   () => (isLoginRoute.value ? true : authStore.isAuthenticated || authStore.demoMode),
   (allowed) => {
-    if (!allowed && route.path !== '/login') {
+    if (!allowed && route.path !== '/login' && route.path !== '/welcome') {
       router.replace({ path: '/login', query: { redirect: route.fullPath } })
     }
   },
@@ -24,7 +23,7 @@ watch(
 </script>
 
 <template>
-  <LoginView v-if="isLoginRoute" />
+  <router-view v-if="isLoginRoute" />
   <AppShell v-else>
     <router-view />
   </AppShell>

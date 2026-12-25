@@ -1,17 +1,42 @@
 <script setup>
-import { nextTick, ref } from 'vue'
+import { nextTick, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { enterDemoMode, loginAction } from '../stores/auth'
+import { createTopAdmin, getBootstrapState } from '../api/bootstrap'
 
 const route = useRoute()
 const router = useRouter()
 
 const username = ref('')
 const password = ref('')
+const realName = ref('')
 const loading = ref(false)
 const error = ref(null)
 const usernameInput = ref(null)
 const passwordInput = ref(null)
+const realNameInput = ref(null)
+
+const setupMode = ref(route.query.setup === '1')
+// null means the bootstrap state could not be loaded (unknown, not initialized).
+const initialized = ref(null)
+
+onMounted(async () => {
+  try {
+    const state = await getBootstrapState()
+    initialized.value = Boolean(state && state.initialized)
+  } catch {
+    initialized.value = null
+  }
+  if (initialized.value === false) {
+    setupMode.value = true
+  } else if (initialized.value === true) {
+    setupMode.value = false
+  }
+  nextTick(() => {
+    if (!usernameInput.value) return
+    usernameInput.value.focus()
+  })
+})
 
 function resolveRedirect() {
   const target = route.query.redirect
@@ -19,7 +44,8 @@ function resolveRedirect() {
     typeof target === 'string' &&
     target.startsWith('/') &&
     !target.startsWith('//') &&
-    !target.startsWith('/login')
+    !target.startsWith('/login') &&
+    !target.startsWith('/welcome')
   ) {
     return target
   }
@@ -36,6 +62,12 @@ function focusPassword() {
   })
 }
 
+function focusUsername() {
+  nextTick(() => {
+    if (usernameInput.value) usernameInput.value.focus()
+  })
+}
+
 function describeError(cause) {
   const code = cause && cause.code !== undefined && cause.code !== null ? String(cause.code) : ''
   const message = (cause && cause.message) || '登录失败，请稍后重试'
@@ -46,9 +78,12 @@ async function handleSubmit() {
   if (loading.value) return
   const name = username.value.trim()
   if (!name || !password.value) {
-    error.value = { code: 'VALIDATION', message: '请输入用户名和口令' }
-    if (!name && usernameInput.value) {
-      usernameInput.value.focus()
+    error.value = {
+      code: 'VALIDATION',
+      message: '请输入用户名和口令',
+    }
+    if (!name) {
+      focusUsername()
     } else {
       focusPassword()
     }
@@ -58,11 +93,21 @@ async function handleSubmit() {
   loading.value = true
   error.value = null
   try {
+    if (setupMode.value) {
+      const payload = { username: name, password: password.value }
+      const real = realName.value.trim()
+      if (real) payload.realName = real
+      await createTopAdmin(payload)
+    }
     await loginAction(name, password.value)
     await router.replace(resolveRedirect())
   } catch (cause) {
     error.value = describeError(cause)
-    focusPassword()
+    if (setupMode.value && String(cause && cause.code) === '40901') {
+      focusUsername()
+    } else {
+      focusPassword()
+    }
   } finally {
     loading.value = false
   }
@@ -82,10 +127,22 @@ async function handleDemo() {
       <header class="login-brand">
         <span class="brand-mark" aria-hidden="true">W</span>
         <div class="login-heading">
-          <h1 id="login-title" class="login-title">登录 WorkNexus</h1>
-          <p class="login-subtitle">企业智能文档协同与自动化工作台</p>
+          <h1 id="login-title" class="login-title">
+            {{ setupMode ? '创建顶级账户' : '登录 WorkNexus' }}
+          </h1>
+          <p class="login-subtitle">
+            {{
+              setupMode
+                ? '首次使用系统，请先创建唯一的顶级账户'
+                : '企业智能文档协同与自动化工作台'
+            }}
+          </p>
         </div>
       </header>
+
+      <p v-if="setupMode" class="setup-intro">
+        顶级账户拥有系统最高权限，包括顶级控制台；每个系统只能创建一次。
+      </p>
 
       <div v-if="error" class="error-banner" role="alert" aria-live="assertive">
         <span v-if="error.code" class="error-code font-mono">{{ error.code }}</span>
@@ -118,7 +175,7 @@ async function handleDemo() {
             class="field-input"
             type="password"
             name="password"
-            autocomplete="current-password"
+            :autocomplete="setupMode ? 'new-password' : 'current-password'"
             placeholder="请输入口令"
             :disabled="loading"
             :aria-invalid="error ? 'true' : null"
@@ -126,24 +183,66 @@ async function handleDemo() {
           />
         </div>
 
+        <div v-if="setupMode" class="field">
+          <label class="field-label" for="realName">真实姓名（可选）</label>
+          <input
+            id="realName"
+            ref="realNameInput"
+            v-model="realName"
+            class="field-input"
+            type="text"
+            name="realName"
+            autocomplete="name"
+            placeholder="选填，用于展示的真实姓名"
+            :disabled="loading"
+          />
+        </div>
+
         <p id="login-error-hint" class="field-hint">
-          账号口令登录依赖后端开启鉴权（AUTH_ENABLED=true）。
+          {{
+            setupMode
+              ? '创建后系统将以此为顶级账户完成初始化，并自动登录。'
+              : '账号口令登录依赖后端开启鉴权（AUTH_ENABLED=true）。'
+          }}
         </p>
 
         <button class="login-button" type="submit" :disabled="loading" :aria-busy="loading">
-          {{ loading ? '登录中...' : '登录' }}
+          {{
+            setupMode
+              ? loading
+                ? '创建中...'
+                : '创建并进入系统'
+              : loading
+                ? '登录中...'
+                : '登录'
+          }}
         </button>
       </form>
 
-      <div class="divider" role="separator" aria-label="其他方式">
-        <span>或</span>
-      </div>
+      <template v-if="!setupMode">
+        <div class="divider" role="separator" aria-label="其他方式">
+          <span>或</span>
+        </div>
 
-      <button class="demo-button" type="button" :disabled="loading" @click="handleDemo">
-        以演示模式进入
-      </button>
-      <p class="demo-note">
-        演示模式为未鉴权的本地预览，用于后端 AUTH_ENABLED=false 时查看控制台。
+        <button
+          class="demo-button"
+          type="button"
+          :disabled="loading || initialized === true"
+          :aria-describedby="initialized === true ? 'demo-disabled-note' : null"
+          @click="handleDemo"
+        >
+          以演示模式进入
+        </button>
+        <p v-if="initialized === true" id="demo-disabled-note" class="demo-note">
+          系统已初始化，需账号登录
+        </p>
+        <p v-else class="demo-note">
+          演示模式为未鉴权的本地预览，用于后端 AUTH_ENABLED=false 时查看控制台。
+        </p>
+      </template>
+
+      <p v-if="setupMode" class="mode-switch">
+        <router-link to="/welcome">查看系统功能介绍</router-link>
       </p>
     </section>
   </main>
@@ -374,6 +473,27 @@ async function handleDemo() {
   font-size: 12px;
   line-height: 1.5;
   text-align: center;
+}
+
+.setup-intro {
+  margin-bottom: 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-accent-soft);
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.mode-switch {
+  margin-top: 16px;
+  font-size: 13px;
+  text-align: center;
+}
+
+.mode-switch a:hover {
+  text-decoration: underline;
 }
 
 .font-mono {
