@@ -340,3 +340,55 @@ F4 错误场景汇总：
 | 404 | `40401` | 通知不存在或不属于当前用户 |
 | 404 | `40402` | 帖子不存在或当前用户不可见（详情、评论、点赞、取消点赞） |
 | 401 | `40100` | 未携带有效 Bearer 令牌 |
+
+## 15. 智能体助手（F5）
+
+所有接口需有效 Bearer 令牌；`/api/assistant/**` 不新增权限码，仅要求已登录。会话、消息、结果只属于创建者本人，非本人访问统一返回 404 `40403`（不泄露存在性，TOP 也不能查看他人的助手会话与结果）；`assistant_session`、`assistant_message`、`assistant_result` 表的读取均按当前用户过滤。返回中的 `createdAt`/`updatedAt` 为 ISO 文本；`confidence` 为数值或 null。
+
+### 会话接口
+
+| 方法 | 路径 | 请求体 / 查询参数 | 说明 |
+| --- | --- | --- | --- |
+| POST | `/api/assistant/sessions` | Body：`{title?}` | 创建会话返回 201 `{id, title, createdAt}`；`title` 为空默认 `新会话`，最长 120 字符（超限 400 `40001`）；创建时 `trace_id` 为 null |
+| GET | `/api/assistant/sessions` | 无 | 返回当前用户会话 `[{id, title, createdAt, updatedAt, messageCount}]`，按 `id DESC` |
+| GET | `/api/assistant/sessions/{id}` | Path：`id`(sessionId) | 返回 `{id, title, createdAt, updatedAt, messages:[MessageItem], results:[ResultItem]}`；消息按 `id ASC`。`MessageItem` = `{id, role, kind, content, resultId, traceId, citations, createdAt}`（`citations` 解析为结构化 JSON 数组，无则 `[]`）；`ResultItem` = `{resultId, sessionId, taskId, documentId, dataRecordId, traceId, fileName, status, taskStatus, categoryId, categoryName, confidence, reviewId, finalCategoryId, evalDatasetId, summary, createdAt}` |
+
+### 提问接口（已归档资料检索与权限过滤）
+
+| 方法 | 路径 | 请求体 | 说明 |
+| --- | --- | --- | --- |
+| POST | `/api/assistant/sessions/{id}/messages` | Body：`{content}` | 返回 200 `{messages:[userMessage, replyMessage], citations:[Citation], filteredOut}`；`content` 非空且 <=2000（否则 400 `40001`）；标题仍为 `新会话` 时改为 `content` 前 24 个字符。检索：`VectorStoreService.search(content, 8)` + 词法兜底（`document.title`/`doc_type` LIKE 或 `CAST(id AS CHAR) = ?`，`ORDER BY id DESC LIMIT 20`，分数 0.5），同文档取高分去重后逐条权限过滤，最多保留 5 条，被丢弃条数记入 `filteredOut`。权限规则（满足其一即可）：层级 `TOP`；查看者为该文档 `file_asset.uploader_id`；`document_acl` 存在 `user_id=查看者 AND status='ACTIVE' AND (expires_at IS NULL OR expires_at > NOW())`；`document.biz_dept_id` 属于查看者所在部门子树（`dept.parent_id` 自顶向下，`dept_id` 为 null 时该条不成立）。`Citation` = `{documentId, title, docType, score, source}`，`source` 为 `VECTOR` 或 `LEXICAL`。有条目回复 `为你找到 N 条你有权限查看的相关资料：` 并逐条编号列出 `《标题》（类型：docType）`；无条目回复 `暂时没有找到你有权限查看的相关资料。你可以直接上传文件或粘贴数据让我处理，或换一个关键词再问。`；不调用外部 LLM。回复消息写入 `citations` JSON 与 `traceId`（`ai-` + UUID 去横线，已有会话 trace 则沿用并回写）；写入 USER/ASSISTANT 两条 `kind='TEXT'` 消息并更新会话 `updated_at` |
+
+### 提交处理接口（导入 + 完整流水线 + 待确认结果）
+
+| 方法 | 路径 | 请求体 | 说明 |
+| --- | --- | --- | --- |
+| POST | `/api/assistant/sessions/{id}/submit` | Body：`{fileAssetId?, fileName?, text?, payloadJson?}` | 返回 201 `ResultItem` + `steps`（同 3.5 steps 数组）。`fileAssetId` 与 `text` 至少提供一种，同时给时以 `fileAssetId` 为准，`text` 非空且 <=10000（否则 400 `40001`）。`fileAssetId` 路径校验 `file_asset` 存在且 `uploader_id=当前用户` 或当前用户为 TOP，否则 404 `40403`；`ImportRequest` 使用该资产 `workspace_id`（空则 1）、`operatorId=当前用户`、`sourceType=UPLOAD_DOC`、`importMode=FULL_PIPELINE`、`traceId`（`ai-` + UUID 去横线，会话已有则沿用并回写）、默认 `payloadJson={"doc_type":"file","fileName":"<asset.file_name>"}`。`text` 路径先以 UTF-8 写入对象存储 `assistant/<userId>/<uuid>.txt`，在 `file_asset` 插入一行（`workspace_id=1`、`uploader_id=当前用户`、`file_name="assistant-note-<时间戳>.txt"`、`mime='text/plain'`、`size_bytes`、`import_mode='FULL_PIPELINE'`），再以新 `fileAssetId` 组装 `ImportRequest`，默认 `payloadJson={"doc_type":"text","content":"<原文 JSON 转义>"}`。调用 `ImportService.importDocument` 与 `PipelineOrchestrator.runFullPipeline` 得到 `documentId`/`dataRecordId`/`taskId`；读取 `process_task.status` 记 `taskStatus`，`data_record.category_id`/`confidence` 与 `category.name` 记 `categoryId`/`categoryName`，待复核行取 `review_queue` 中 `data_record_id=? AND status='PENDING'` 最新一条记 `reviewId`。结果状态：`taskStatus` 为 `DONE` 或 `MANUAL_REVIEW` 时 `PENDING_CONFIRM`，其它为 `FAILED`。`summary` 为确定性中文：`DONE` 且分类有值 `已处理《fileName》，分类为「categoryName」（置信度 0.xx）。请确认是否采纳。`；`DONE` 无分类 `已处理《fileName》，暂未匹配到分类（置信度 0.xx），可以采纳、改判分类或驳回。`；`MANUAL_REVIEW` `《fileName》在自动处理中被转人工确认（原因见步骤轨迹），请查看步骤后选择改判或驳回。`；`FAILED` `《fileName》处理失败，请查看步骤轨迹中的错误信息。`。写入 `assistant_result` 一行与两条消息（USER `kind='FILE'`，内容 `上传文件：<fileName>` 或 `提交文本：<前 60 字符>`；ASSISTANT `kind='RESULT'`，`content=summary`，`result_id` 指向结果，带 `trace_id`）；更新会话 `updated_at`，若标题为 `新会话` 且本次为首条消息则改为 `处理：<fileName 前 20 字符>`；写 `audit_log(action='ASSISTANT_SUBMIT')` |
+
+### 结果确认接口（采纳 / 改判 / 驳回）
+
+以下接口均校验结果属于当前用户且 `status='PENDING_CONFIRM'`：不存在或非本人返回 404 `40403`，状态不符返回 409 `40902`。三者都会向所属会话写入一行 `role='ASSISTANT'`、`kind='TEXT'` 的消息（`result_id` 指向该结果），并写 `audit_log`（`operator_id=当前用户`、`target_type='ASSISTANT_RESULT'`、`target_id=结果 id`、`trace_id=结果 traceId`、`data_scope='SELF'`）。
+
+| 方法 | 路径 | 请求体 | 说明 |
+| --- | --- | --- | --- |
+| POST | `/api/assistant/results/{id}/accept` | 无 | 返回 `{resultId, status:"CONFIRMED", reviewStatus}`；若结果 `reviewId` 非空且对应 `review_queue` 状态为 `PENDING`，调用 `ReviewService.approveAgent(reviewId)` 并返回 `reviewStatus="APPROVED"`，否则 `reviewStatus=null`；更新结果 `status='CONFIRMED'`；写 `audit_log(action='ASSISTANT_ACCEPT')`；写入确认消息 `已采纳本次处理结果。` |
+| POST | `/api/assistant/results/{id}/revise` | Body：`{correctedCategoryId?, correctedCategoryName?, humanPayload?, ruleExpr?}` | 返回 `{resultId, status:"REVISED", evalDatasetId, categoryId, reviewId}`。分类解析：`correctedCategoryId` 非空时必须存在于 `category`（不存在 400 `40001`）；否则 `correctedCategoryName` 非空时去空格且 <=64，按名称查询，查不到则插入 `category(parent_id=NULL, name, sort=100, auto_classify=0)`；两者都空返回 400 `40001`。复核行：`reviewId` 非空且状态为 `PENDING` 复用，状态非 `PENDING` 返回 409 `40902`；否则插入 `review_queue(reason='ASSISTANT_REVISE', status='PENDING')`。`humanPayload` 为空时使用 `{"assistant":"revised","correctedCategoryId":<id>}`；调用 `ReviewService.submit(reviewId, humanPayload, categoryId, ruleExpr)` 回流 `eval_dataset` 并回写 `data_record.category_id`；更新结果 `status='REVISED'`、`final_category_id`、`eval_dataset_id`、`review_id`；写 `audit_log(action='ASSISTANT_REVISE')`；写入确认消息 `已按改判分类「<名称>」回流到评测集。` |
+| POST | `/api/assistant/results/{id}/reject` | Body：`{reason?}` | 返回 `{resultId, status:"REJECTED", reviewId}`。复核行处理同改判（新建时 `reason='ASSISTANT_REJECT'`），调用 `ReviewService.reject(reviewId, reason)`（不写 `eval_dataset`），更新结果 `status='REJECTED'`、`review_id`；写 `audit_log(action='ASSISTANT_REJECT')`；写入确认消息 `已驳回本次处理结果。` |
+
+### 查询接口
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/assistant/results/{id}` | 返回 `ResultItem` 全字段 + `steps`（见下）+ `agentSteps` + `reviewStatus`（`review_queue` 当前 status，无则 null）；非本人或不存在 404 `40403` |
+| GET | `/api/assistant/results/{id}/steps` | 返回 `{resultId, taskId, traceId, taskStatus, steps:[{stepName, status, durationMs, snapshotKey, errMsg, createdAt}], agentSteps:[{runId, runStatus, triggerReason, seq, toolName, thought, durationMs}], snapshots:[stepName 有 snapshotKey 的列表]}`；`steps` 来自 `task_step`（`WHERE task_id=? ORDER BY id ASC`），`agentSteps` 来自 `agent_run LEFT JOIN agent_step`（`WHERE agent_run.task_id=? ORDER BY agent_step.seq ASC`）；快照正文继续用 `GET /api/tasks/{taskId}/snapshots/{step}` 读取 |
+| GET | `/api/assistant/results/pending` | 当前用户 `status='PENDING_CONFIRM'` 的结果列表 `[ResultItem]`，按 `id DESC`，最多 20 条 |
+| GET | `/api/assistant/categories` | `category` 表全部类目 `[{id, name}]`，按 `id` 升序，供改判下拉与新建分类 |
+| GET | `/api/assistant/tools` | 返回 `{count, tools:[{name, description}]}`，来自 `ToolRegistry`，按注册顺序 |
+
+F5 错误码汇总（`/api/assistant/**` 仅要求已登录，未携带有效令牌返回 401 `40100`）：
+
+| HTTP 状态 | 错误码 | 场景 |
+| --- | --- | --- |
+| 400 | `40001` | 参数非法：会话标题超 120 字符；提问 `content` 为空或超 2000 字符；提交缺少 `fileAssetId` 与 `text` 或 `text` 为空/超 10000 字符；改判缺少分类或 `correctedCategoryId` 不存在、`correctedCategoryName` 超 64 字符；`humanPayload` 非 JSON 对象 |
+| 404 | `40403` | 会话、处理结果、文件资产不存在或不属于当前用户（非本人一律不泄露存在性，TOP 也不能访问他人助手会话/结果） |
+| 409 | `40902` | 结果当前状态不是 `PENDING_CONFIRM`（重复采纳/改判/驳回）或改判/驳回时复核单已处理 |

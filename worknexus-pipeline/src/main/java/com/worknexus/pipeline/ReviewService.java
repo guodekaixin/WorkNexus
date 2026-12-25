@@ -25,12 +25,15 @@ public class ReviewService {
     private static final String STATUS_PENDING = "PENDING";
     private static final String STATUS_HANDLED = "HANDLED";
     private static final String STATUS_APPROVED = "APPROVED";
+    public static final String STATUS_REJECTED = "REJECTED";
     private static final String EVAL_SOURCE_HUMAN_REVIEW = "人工复核回流";
 
     private final JdbcTemplate jdbcTemplate;
     private final SystemMessageService systemMessageService;
     private final VectorStoreService vectorStoreService;
     private final ApplicationEventPublisher eventPublisher;
+    private final tools.jackson.databind.ObjectMapper objectMapper =
+            new tools.jackson.databind.ObjectMapper();
 
     public ReviewService(
             JdbcTemplate jdbcTemplate,
@@ -116,6 +119,26 @@ public class ReviewService {
         return new SubmitResult(STATUS_APPROVED, null);
     }
 
+    @Transactional
+    public SubmitResult reject(Long reviewId, String reason) {
+        requireUnhandled(reviewId);
+        if (reason != null && !reason.isBlank()) {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("rejectReason", reason);
+            jdbcTemplate.update(
+                    "UPDATE review_queue SET status = ?, human_payload = ?, "
+                            + "handled_at = NOW() WHERE id = ?",
+                    STATUS_REJECTED, objectMapper.writeValueAsString(payload), reviewId);
+        } else {
+            jdbcTemplate.update(
+                    "UPDATE review_queue SET status = ?, handled_at = NOW() WHERE id = ?",
+                    STATUS_REJECTED, reviewId);
+        }
+        systemMessageService.post(
+                "REVIEW", reviewId, "复核结果：复核单 " + reviewId + " 已驳回");
+        return new SubmitResult(STATUS_REJECTED, null);
+    }
+
     private ReviewRow requireUnhandled(Long reviewId) {
         if (reviewId == null) {
             throw new IllegalArgumentException("reviewId must not be null");
@@ -134,7 +157,9 @@ public class ReviewService {
             throw new IllegalArgumentException("review_queue row not found: " + reviewId);
         }
         ReviewRow review = rows.get(0);
-        if (STATUS_HANDLED.equals(review.status()) || STATUS_APPROVED.equals(review.status())) {
+        if (STATUS_HANDLED.equals(review.status())
+                || STATUS_APPROVED.equals(review.status())
+                || STATUS_REJECTED.equals(review.status())) {
             throw new IllegalArgumentException(
                     "review_queue row already handled: " + reviewId + " status=" + review.status());
         }
