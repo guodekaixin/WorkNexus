@@ -23,6 +23,18 @@ export function getStepSnapshot(taskId, step) {
   return get(`/tasks/${taskId}/snapshots/${step}`)
 }
 
+export function listPipelineTasks(limit = 50) {
+  return get('/pipeline/tasks', { limit })
+}
+
+export function getPipelineCheckpoint(taskId) {
+  return get(`/pipeline/tasks/${encodeURIComponent(taskId)}/checkpoint`)
+}
+
+export function resumePipeline(taskId) {
+  return post(`/pipeline/tasks/${encodeURIComponent(taskId)}/resume`)
+}
+
 /**
  * Subscribes to the pipeline SSE progress stream.
  * Returns the EventSource so the caller can close it on completion or unmount.

@@ -34,6 +34,7 @@ const navGroups = [
     items: [
       { to: '/', label: '总览' },
       { to: '/assistant-hub', label: '助手' },
+      { to: '/pipeline', label: '流水线' },
     ],
   },
   {

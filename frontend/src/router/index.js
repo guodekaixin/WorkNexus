@@ -11,6 +11,7 @@ import AssistantView from '../views/AssistantView.vue'
 import LibraryView from '../views/LibraryView.vue'
 import MyTasksView from '../views/MyTasksView.vue'
 import MeView from '../views/MeView.vue'
+import PipelineView from '../views/PipelineView.vue'
 import { authStore, initAuth } from '../stores/auth'
 import { getBootstrapState } from '../api/bootstrap'
 
@@ -59,6 +60,12 @@ const routes = [
     meta: {
       title: '助手',
     },
+  },
+  {
+    path: '/pipeline',
+    name: 'pipeline',
+    component: PipelineView,
+    meta: { title: '流水线断点续跑' },
   },
   {
     path: '/imports',

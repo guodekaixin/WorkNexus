@@ -13,3 +13,4 @@ target/
 docs/
 frontend/node_modules/
 frontend/dist/
+.idea/
