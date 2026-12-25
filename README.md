@@ -25,7 +25,7 @@ worknexus-api ──> worknexus-eval ──> worknexus-pipeline ──> worknexu
 
 - Spring Boot 4.2.0（Java 25）
 - MySQL 8.4
-- Flyway（`V1__init.sql`、`V2__seed_ceo.sql`、`V3__document_acl.sql`、`V4__file_asset_object_key.sql`、`V5__user_password_hash.sql`）
+- Flyway（`V1__init.sql` 至 `V11__f61_pipeline_checkpoint.sql`，共 11 次迁移，含唯一顶级约束、论坛、助手、导出与流水线检查点）
 - Spring `JdbcTemplate`
 - Spring WebSocket（`/ws/notify`）
 - MCP Server（JSON-RPC 2.0 子集，`POST /mcp`）
@@ -62,7 +62,7 @@ compose 启动六个服务：
 | 服务 | 端口映射 |
 | --- | --- |
 | `app` | `8081:8080`（容器内 8080，宿主机 8081） |
-| `mysql` | `3308:3306` |
+| `mysql` | `3307:3306` |
 | `minio` | `9000:9000`、`9001:9001` |
 | `qdrant` | `6333:6333`、`6334:6334` |
 | `prometheus` | `9090:9090` |
@@ -92,16 +92,20 @@ npm run build
 
 | 路由 | 页面 | 主要能力 |
 | --- | --- | --- |
-| `/login` | 登录 | 用户名 + 口令登录；`AUTH_ENABLED=false` 时可「以演示模式进入」 |
-| `/` | 总览 | `GET /api/metrics/efficiency` KPI 与 `/actuator/health` 后端健康状态 |
-| `/imports` | 导入与流水线 | 文件上传、导入登记、`/api/pipeline/full` 与 `classify-only`、SSE 进度、步骤快照 |
-| `/reviews` | 人工复核 | 复核队列、人工改判、采纳 Agent 建议 |
-| `/documents` | 文档与 ACL | 分享、只读查看、下发/接收/拒绝/撤销、我的下发、ACL 到期回收 |
-| `/tasks` | 任务书与回执 | 模板与任务书创建、按人/岗位/部门发布、进度、回执、汇总与周报下载 |
-| `/chat` | 会话与通知 | 会话列表、消息收发、WebSocket 实时推送、FILE 消息预签名下载、标记已读 |
-| `/audit` | 审计 | 审计日志按 traceId / operatorId / targetType / targetId / limit 查询，跨范围读取登记 |
-| `/eval` | 评测 | 评测跑批与保真度/分类/复核/闭环/成本/耗时指标展示 |
-| `/agent` | Agent 与 MCP | `initialize` + `tools/list` 展示工具 schema，`tools/call` 交互调用三个 MCP 工具 |
+| `/welcome` | 首次展示 | 未初始化时展示系统功能并引导创建唯一顶级账户；已初始化后作为功能总览入口 |
+| `/bootstrap` | 创建顶级账户 | 空库一次性创建唯一顶级账户并自动登录 |
+| `/login` | 登录 | 用户名 + 口令登录；`AUTH_ENABLED=false` 时可演示模式进入 |
+| `/` | 总览 | KPI、后端健康状态、助手直达输入框、与我有关的待确认结果与未读通知 |
+| `/assistant-hub` | 智能体助手 | 会话与对话、拖拽上传、步骤与快照正文、采纳/改判/驳回 |
+| `/feed` | 动态 | 论坛话题与发帖、关键词检索、点赞、评论 @ 同事 |
+| `/inbox` | 通知 | 未读角标、单条已读、全部已读 |
+| `/chat` | 会话 | 会话消息与 WebSocket 实时推送 |
+| `/library` | 我的资料 | 我的文件、共享给我、我发起的下发、助手产出与导出二次确认 |
+| `/my-tasks` | 我的任务 | 待开始/进行中/已完成/已逾期统计、逾期筛选、进度与回执 |
+| `/me` | 个人中心 | 个人资料、完整手机号查看留痕、谁看过我的信息；仅 TOP 可见分类/标签/冻结保留集维护 |
+| `/pipeline` | 流水线断点续跑 | 任务列表与五步进度芯片、检查点查看、从断点继续 |
+| `/tasks` | 任务书管理 | 模板与任务书创建、发布、汇总与周报下载 |
+| `/console` | 顶级控制台（仅 TOP） | 概览、账号分发与启停、审批记录、审计日志 |
 
 鉴权与错误处理：
 
@@ -284,7 +288,7 @@ WorkNexus/
 │       ├── router/             # 路由表与登录守卫
 │       ├── stores/auth.js      # 令牌与当前用户状态
 │       ├── styles/tokens.css   # 设计令牌 CSS 变量
-│       └── views/              # 登录、总览、导入、复核、文档、任务、会话、审计、评测、MCP 页面
+│       └── views/              # 欢迎、引导、登录、总览、助手、动态、通知、会话、资料库、我的任务、个人中心、流水线、任务书、顶级控制台
 ├── worknexus-common/           # 通用基础
 ├── worknexus-domain/           # 领域模型与规则
 ├── worknexus-infra/            # 仓储、Flyway 迁移、初始化
