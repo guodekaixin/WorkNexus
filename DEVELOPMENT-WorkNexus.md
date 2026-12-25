@@ -1295,7 +1295,18 @@ git ls-files | grep -E '(^|/)(\.env|.*\.log|target/|dist/)' || echo "clean"
 | Z3 交付链路复验 | 真实服务复验打包、演示、向量召回、前端 | `bash mvn-local.sh -DskipTests package` BUILD SUCCESS（fat jar 215M）；`bash scripts/vector-eval.sh` `recall@3=1.0000 (10/10) PASS`；`BASE_URL=http://localhost:18090 bash scripts/demo.sh` 输出 `DEMO OK`（预签名下载 36 B 字节一致、主线 2B `trigger_reason=EXCEPTION/agent_step=2`、应用日志 0 ERROR）；前端 5173 演示模式进 `/` 加载 10 张 KPI 与后端一致、0 console error；验收进程与 qdrant 已清理 |
 | Z4 归档 | 状态回写、最终报告与远端一致性核对 | 本节点；远端 `master` 与本地 HEAD 一致，`git status` 干净 |
 
-**已知缺口与未排期项**：①Z1 记录 D5（`target/` 遗留 2 份已删除探针类的过期 surefire 报告，属 gitignored 构建产物，实际测试 206）与 D6（`.gitignore` 忽略 `docs/` 与多数 md，既有约定），仅记录不改；②Redis 按用户决定不接入；③Prometheus 无 Alertmanager，告警只在 `/alerts` 显示，不发通知；④模型网关/向量/存储默认 `stub`，生产需切 `http` / `qdrant` / `minio` 并配 `.env`。
+**已知缺口与未排期项**：①Z1 记录 D5（`target/` 遗留 2 份已删除探针类的过期 surefire 报告，属 gitignored 构建产物，实际测试 206）与 D6（`.gitignore` 忽略 `docs/` 与多数 md，既有约定），仅记录不改；②Redis 按用户决定不接入（已于 `1b85220` 删除容器、匿名卷与 compose 服务）；③Prometheus 无 Alertmanager，告警只在 `/alerts` 显示，不发通知；④模型网关/向量/存储默认 `stub`，生产需切 `http` / `qdrant` / `minio` 并配 `.env`。
+
+### F - 功能完善阶段（依据 `docs/IMPLEMENTATION-PLAN.md` F1-F7）
+
+> 按《我的需求设计.md》把控制台 demo 完善为「带社交论坛性质、唯一顶级账户、三层账户统一基座、智能体助手」的企业内部平台。工作单 `docs/IMPLEMENTATION-PLAN.md`（gitignored），实施按阶段门推进，代码由 Claude Code 编写、Hermes 负责规格、验收与提交推送。
+
+| 阶段 | 内容 | 验收证据 |
+|---|---|---|
+| F2-BE 唯一顶级账户 bootstrap（已完成，commit `2065f24`） | `CeoInitializer` 去掉启动插号逻辑并移除 `@EventListener`，由 `@Import(CeoInitializer.class)` 供 bootstrap 复用；新增 `V6__unique_top_admin.sql`（`user.is_top_admin` + 唯一索引 `uk_user_top_admin`，NULL 不互斥）；新增 `GET /api/bootstrap/state`、`POST /api/bootstrap/top-admin`（PBKDF2 哈希、事务内建 CEO 角色/根部门/用户/角色绑定/审计、409 `40901` 幂等拒绝）；`AuthFilter` 放行两入口；`API.md` 补接口与错误码；新增 `BootstrapIntegrationTest` | 启动 MySQL 后 `bash mvn-local.sh test` BUILD SUCCESS（212 用例：117 domain + 95 api，Flyway 6 迁移校验通过）；真实 HTTP：空库 `GET /api/bootstrap/state` 返回 `{"initialized":false,"topAdminExists":false}`，`POST /api/bootstrap/top-admin` 返回 200 并创建 CEO 用户（验收后已清理探针账号，恢复空顶级状态）；二次创建、登录与数据库唯一约束由 `BootstrapIntegrationTest` 覆盖；后端日志 0 ERROR/Exception |
+| F2-FE 初始展示页与首次创建闭环（已完成，commit `da88f8b`） | 新增 `frontend/src/api/bootstrap.js`（会话缓存状态）、`frontend/src/views/WelcomeView.vue`（6 张功能卡、Hero、CTA、玻璃质感与响应式，无新依赖）；`/welcome` 免登录独立展示；`router/index.js` 首次访问未初始化重定向 `/welcome`；`App.vue` 将 `/login` 与 `/welcome` 同为全屏独立页；`LoginView.vue` 未初始化时进入「创建顶级账户」模式（创建后自动登录），已初始化时禁用演示模式 | `npm run build` 成功（64 modules，JS 235.92kB / CSS 64.37kB）；真实服务 18090 + 5173 浏览器实测：`/` 自动跳 `/welcome`、6 张功能卡与主 CTA「创建顶级账户，开启系统」可见、点击跳 `/login?setup=1` 显示「创建顶级账户」与真实姓名字段、演示按钮隐藏、0 console error；验收进程与容器已清理，本地与远端 `master` 一致 |
+
+**F2 与计划书的口径差异**：原计划 `/bootstrap` 独立向导页合并进 `/login?setup=1`（减少首次访问跳转）；`tokens.css` 全站视觉体系重建与 `AppShell` 三账户统一基座分别留到 F5、F3，本阶段不提前改其余 9 个既有页面。
 
 ## 14. 测试策略
 
