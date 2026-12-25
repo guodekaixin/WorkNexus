@@ -680,13 +680,13 @@ async function viewSnapshot(result, step) {
   const stepName = step.stepName
   const existing = state.snapshots[stepName]
   if (existing && (existing.loaded || existing.loading)) return
-  const snap = {
+  state.snapshots[stepName] = {
     loading: true,
     loaded: false,
     error: null,
     content: '',
   }
-  state.snapshots[stepName] = snap
+  const snap = state.snapshots[stepName]
   try {
     const taskId = (state.data && state.data.taskId) || result.taskId
     const raw = await getStepSnapshot(taskId, stepName)
