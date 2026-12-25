@@ -14,7 +14,8 @@ import tools.jackson.databind.ObjectMapper;
 /**
  * 认证与 RBAC 过滤器：worknexus.auth.enabled=false 时直接放行；启用后拦截 /api/**。
  *
- * <p>放行：POST /api/auth/login、/actuator/**、/mcp；其余 /api/** 需有效 Bearer 令牌。
+ * <p>放行：POST /api/auth/login、GET /api/bootstrap/state、POST /api/bootstrap/top-admin、
+ * /actuator/**、/mcp；其余 /api/** 需有效 Bearer 令牌。
  */
 @Component
 public class AuthFilter extends OncePerRequestFilter {
@@ -88,6 +89,12 @@ public class AuthFilter extends OncePerRequestFilter {
             return false;
         }
         if ("POST".equalsIgnoreCase(method) && "/api/auth/login".equals(path)) {
+            return false;
+        }
+        if ("GET".equalsIgnoreCase(method) && "/api/bootstrap/state".equals(path)) {
+            return false;
+        }
+        if ("POST".equalsIgnoreCase(method) && "/api/bootstrap/top-admin".equals(path)) {
             return false;
         }
         return true;

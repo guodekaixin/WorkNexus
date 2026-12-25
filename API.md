@@ -205,7 +205,8 @@ JSON-RPC 2.0 子集，统一入口：`POST /mcp`，请求体包含 `jsonrpc`、`
 | 403 | `code="40302"`，`message="无只读访问授权"` | 无只读授权 | `GET /api/documents/{id}/view` 时用户没有未过期的 ACTIVE ACL（未接收下发、已撤销、已过期等） |
 | 403 | `code="40303"`，`message="禁止下级向上级下发文档"` | 下发方向校验拒绝 | `POST /api/documents/{id}/distribute` 源用户为目标用户的下级（组织树或角色树判定），同时写入 `DISTRIBUTE_DIRECTION_DENIED` 审计 |
 | 409 | `{"message": "回归阻断：..."}` | 评测回归阻断 | `POST /api/eval/runs` 本次保真度低于最新基线超过容差 0.02，事务回滚 |
-| 400 | `code="40001"`，`message=...` | 参数错误 | JSON 非法、必填字段缺失、枚举/范围非法（如 `itemsJson`/`attachmentsJson` 非 JSON 数组、`progress` 超出 0-100、无效 `mode`/`status`、`expiresAt` 格式错误等）；`POST /api/audit-logs/cross-scope-read` 的参数错误返回 `{"error": "..."}` |
+| 409 | `code="40901"`，`message="顶级账户已存在"` | 顶级账户唯一约束 | `POST /api/bootstrap/top-admin` 已存在 `is_top_admin=1` 的用户时拒绝重复创建 |
+| 400 | `code="40001"`，`message=...` | 参数错误 | JSON 非法、必填字段缺失、枚举/范围非法（如 `itemsJson`/`attachmentsJson` 非 JSON 数组、`progress` 超出 0-100、无效 `mode`/`status`、`expiresAt` 格式错误等）；`POST /api/audit-logs/cross-scope-read` 的参数错误返回 `{"error": "..."}`；`POST /api/bootstrap/top-admin` 用户名为空/长度不在 3-64 或口令为空/不足 8 位 |
 
 ## 12. 登录鉴权与 RBAC（W9-1）
 
@@ -229,9 +230,18 @@ JSON-RPC 2.0 子集，统一入口：`POST /mcp`，请求体包含 `jsonrpc`、`
 
 令牌格式：`base64url(payload).base64url(HMAC-SHA256(payload))`，payload 为 JSON `{uid, username, exp}`（`exp` 毫秒），常量时间比对签名；无效/过期/篡改返回 401 `{"code":"40100","message":"未登录或令牌无效"}`。
 
+### 首次访问 bootstrap
+
+应用启动时不再静默创建 `ceo` 账号；数据库层通过 `user.is_top_admin` 唯一索引 `uk_user_top_admin` 保证最多存在一个顶级账户（普通账号该列为 `NULL`，不受唯一索引限制）。
+
+| 方法 | 路径 | 请求体 | 说明 |
+| --- | --- | --- | --- |
+| GET | `/api/bootstrap/state` | 无 | 无需令牌；返回 `{initialized: boolean, topAdminExists: boolean}`。`initialized` 以存在 `is_top_admin=1` 且 `status=ACTIVE` 的用户为准；`topAdminExists` 以存在任意 `is_top_admin=1` 用户为准 |
+| POST | `/api/bootstrap/top-admin` | `{username, password, realName?}` | 无需令牌；校验用户名非空且长度 3-64、口令非空且长度 8-128；已存在顶级账户返回 409 `{"code":"40901","message":"顶级账户已存在"}`；否则在同一事务内确保 `code=CEO` 且 `data_scope=ALL` 的角色与根部门、插入 `user`（`is_top_admin=1`、`status=ACTIVE`、`password_hash` 为 PBKDF2 哈希）、绑定 `user_role` 到 CEO 角色并写入 `audit_log(action='TOP_ADMIN_CREATED')`；返回 `{"userId": Long, "username": String, "roles": ["CEO"]}`，不返回任何口令或哈希 |
+
 ### RBAC 与过滤器
 
-启用后 `AuthFilter` 放行 `POST /api/auth/login`、`/actuator/**`、`/mcp`（及非 `/api/**` 路径）；其余 `/api/**` 需有效 Bearer 令牌，解析出的 `userId` 写入 `CurrentUser` ThreadLocal 并在过滤器 `finally` 清理。权限解析从 `user_role` 取角色，沿 `role.parent_id` 向上继承：无自身显式授权（非 `DENIED`）的角色继承最近父角色权限；链上任意角色 `grant_type=DENIED` 的权限码一律剔除。
+启用后 `AuthFilter` 放行 `POST /api/auth/login`、`GET /api/bootstrap/state`、`POST /api/bootstrap/top-admin`、`/actuator/**`、`/mcp`（及非 `/api/**` 路径）；其余 `/api/**` 需有效 Bearer 令牌，解析出的 `userId` 写入 `CurrentUser` ThreadLocal 并在过滤器 `finally` 清理。权限解析从 `user_role` 取角色，沿 `role.parent_id` 向上继承：无自身显式授权（非 `DENIED`）的角色继承最近父角色权限；链上任意角色 `grant_type=DENIED` 的权限码一律剔除。
 
 | 所需权限 | method + path |
 | --- | --- |
