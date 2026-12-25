@@ -1308,6 +1308,9 @@ git ls-files | grep -E '(^|/)(\.env|.*\.log|target/|dist/)' || echo "clean"
 
 **F2 与计划书的口径差异**：原计划 `/bootstrap` 独立向导页合并进 `/login?setup=1`（减少首次访问跳转）；`tokens.css` 全站视觉体系重建与 `AppShell` 三账户统一基座分别留到 F5、F3，本阶段不提前改其余 9 个既有页面。
 
+| F3-BE 账号分发、层级与顶级控制台（已完成，commit `88b6d11`） | `V7__f3_console.sql` 插入 `top:console` 权限并授予 CEO；`RbacService.UserAccess`、`AuthService.LoginResult`/`Profile` 增加 `tier`（TOP/UPPER/LOWER）；`RbacPolicy` 对 `/api/console/**` 要求 `top:console`；新增 `ConsoleController`/`ConsoleService`（概览、用户列表、分发 UPPER/LOWER、启停、审批列表、最近审计）与 `ApprovalController`/`ApprovalService`（提交申请、顶级审批），分发时写 `approval`/`audit_log`；新增 `ConsoleIntegrationTest` | 启动 MySQL 后 `bash mvn-local.sh test` BUILD SUCCESS（219 用例：117 domain + 102 api，Flyway 7 迁移校验通过）；`AUTH_ENABLED=true` 真实 HTTP 矩阵：bootstrap 创建顶级 -> `tier=TOP`；顶级分发 UPPER（VP）/LOWER（STAFF）200，创建 tier=TOP 400 `40001`；UPPER/LOWER 登录 `tier` 正确且 `/api/console/summary` 与创建账号均 403 `40304`；LOWER 提交审批 PENDING、UPPER 审批 403、顶级审批 APPROVED；验收账号已清理，恢复空顶级状态 |
+| F3-FE 统一基座与顶级控制台页面（已完成，commit `948958a`） | `api/auth.js` 透传 `tier`；新增 `api/console.js` 与 `views/ConsoleView.vue`（概览 8 卡、账号分发表单与表格、审批记录、最近审计）；`router/index.js` 加 `/console`（`requiresTier: 'TOP'`）；`AppShell.vue` 单一共享布局，仅 TOP 额外显示「顶级控制台」入口、顶栏显示层级标签，其余菜单与按钮三种账户完全一致 | `npm run build` 成功（67 modules，JS 249.88kB / CSS 68.97kB）；真实服务 18090 + 5173 浏览器三层实测：TOP 显示「顶级」徽标与 `/console` 入口，控制台加载概览统计 8/2/3/3、用户表、审批与审计、0 error-banner；UPPER/LOWER 顶栏显示「上级/下级」、9 条相同导航、无控制台入口，直接访问 `/console` 被重定向到 `/`、0 error-banner；验收进程与容器已清理，本地与远端 `master` 一致 |
+
 ## 14. 测试策略
 
 | 层级 | 内容 | 工具 |
