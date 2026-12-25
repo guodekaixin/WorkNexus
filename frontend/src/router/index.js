@@ -11,6 +11,8 @@ import LoginView from '../views/LoginView.vue'
 import WelcomeView from '../views/WelcomeView.vue'
 import DashboardView from '../views/DashboardView.vue'
 import ConsoleView from '../views/ConsoleView.vue'
+import FeedView from '../views/FeedView.vue'
+import InboxView from '../views/InboxView.vue'
 import { authStore, initAuth } from '../stores/auth'
 import { getBootstrapState } from '../api/bootstrap'
 
@@ -100,6 +102,22 @@ const routes = [
       title: '会话',
       phase: 'W10-7',
       note: '会话消息、WebSocket 实时通知与 FILE 附件下载已实现。',
+    },
+  },
+  {
+    path: '/feed',
+    name: 'feed',
+    component: FeedView,
+    meta: {
+      title: '动态',
+    },
+  },
+  {
+    path: '/inbox',
+    name: 'inbox',
+    component: InboxView,
+    meta: {
+      title: '通知',
     },
   },
   {

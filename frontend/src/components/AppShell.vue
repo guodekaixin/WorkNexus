@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { authStore, logoutAction } from '../stores/auth'
+import { getUnreadCount } from '../api/notifications'
 
 const route = useRoute()
 const router = useRouter()
@@ -42,6 +43,8 @@ const navGroups = [
   {
     label: '协同',
     items: [
+      { to: '/feed', label: '动态' },
+      { to: '/inbox', label: '通知' },
       { to: '/tasks', label: '任务书' },
       { to: '/chat', label: '会话' },
     ],
@@ -69,6 +72,32 @@ const visibleNavGroups = computed(() => {
 
 const pageTitle = computed(() => (route.meta && route.meta.title) || '总览')
 
+const UNREAD_CHANGED_EVENT = 'worknexus:unread-changed'
+const unreadCount = ref(0)
+let unreadRequestId = 0
+
+function normalizeUnreadCount(value) {
+  const num = Number(value)
+  return Number.isFinite(num) && num > 0 ? Math.floor(num) : 0
+}
+
+async function refreshUnreadCount() {
+  const requestId = ++unreadRequestId
+  try {
+    const data = await getUnreadCount()
+    if (requestId !== unreadRequestId) return
+    unreadCount.value = normalizeUnreadCount(data && data.unreadCount)
+  } catch {
+    if (requestId === unreadRequestId) unreadCount.value = 0
+  }
+}
+
+function handleUnreadChanged(event) {
+  unreadRequestId += 1
+  const value = event && event.detail ? event.detail.unreadCount : 0
+  unreadCount.value = normalizeUnreadCount(value)
+}
+
 const drawerOpen = ref(false)
 
 function isActive(path) {
@@ -85,7 +114,10 @@ function closeDrawer() {
 
 watch(
   () => route.fullPath,
-  () => closeDrawer(),
+  () => {
+    closeDrawer()
+    refreshUnreadCount()
+  },
 )
 
 const HEALTH_INTERVAL_MS = 30000
@@ -137,9 +169,11 @@ function handleKeydown(event) {
 }
 
 onMounted(() => {
+  refreshUnreadCount()
   checkHealth()
   healthTimer = setInterval(checkHealth, HEALTH_INTERVAL_MS)
   window.addEventListener('keydown', handleKeydown)
+  window.addEventListener(UNREAD_CHANGED_EVENT, handleUnreadChanged)
 })
 
 onBeforeUnmount(() => {
@@ -147,6 +181,7 @@ onBeforeUnmount(() => {
   clearInterval(healthTimer)
   if (healthAbort) healthAbort.abort()
   window.removeEventListener('keydown', handleKeydown)
+  window.removeEventListener(UNREAD_CHANGED_EVENT, handleUnreadChanged)
 })
 </script>
 
@@ -183,7 +218,14 @@ onBeforeUnmount(() => {
                 :aria-current="isActive(item.to) ? 'page' : null"
                 @click="closeDrawer"
               >
-                {{ item.label }}
+                <span class="nav-link-label">{{ item.label }}</span>
+                <span
+                  v-if="item.to === '/inbox' && unreadCount > 0"
+                  class="nav-badge"
+                  :aria-label="`${unreadCount} 条未读通知`"
+                >
+                  {{ unreadCount }}
+                </span>
               </RouterLink>
             </li>
           </ul>
@@ -381,6 +423,28 @@ onBeforeUnmount(() => {
   width: 3px;
   border-radius: 2px;
   background: var(--color-accent);
+}
+
+.nav-link-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.nav-badge {
+  flex-shrink: 0;
+  display: inline-flex;
+  margin-left: 8px;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--color-primary);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
 }
 
 .sidebar-footer {

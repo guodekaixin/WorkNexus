@@ -2,11 +2,58 @@
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { get } from '../api/client'
+import { getNotifications } from '../api/notifications'
 
 const loading = ref(true)
 const error = ref(null)
 const metrics = ref(null)
 const auditLogs = ref([])
+
+const NOTIFICATION_TYPE_LABELS = {
+  MENTION: '提及',
+  PIPELINE_RECONSTRUCTED: '重构完成',
+  DOC_CLASSIFIED: '分类完成',
+  REVIEW_CORRECTED: '复核改判',
+}
+
+function notificationTypeText(type) {
+  return NOTIFICATION_TYPE_LABELS[type] || type || '-'
+}
+
+function formatNotificationTime(value) {
+  if (value === null || value === undefined || value === '') return '-'
+  const text = String(value).replace('T', ' ')
+  const match = text.match(/^(\d{4})-(\d{2})-(\d{2})[ ](\d{2}):(\d{2})/)
+  if (match) return `${match[2]}-${match[3]} ${match[4]}:${match[5]}`
+  return text.replace(/\.\d+$/, '')
+}
+
+const assistantInput = ref('')
+const assistantNotice = ref('')
+
+function handleAssistantSend() {
+  assistantNotice.value = '助手能力将在下一阶段开放'
+}
+
+const relatedLoading = ref(false)
+const relatedItems = ref([])
+const relatedUnreadCount = ref(0)
+
+async function loadRelated() {
+  relatedLoading.value = true
+  try {
+    const data = await getNotifications({ unreadOnly: true, page: 1, size: 3 })
+    const items = data && Array.isArray(data.items) ? data.items : []
+    relatedItems.value = items.slice(0, 3)
+    const count = Number(data && data.unreadCount)
+    relatedUnreadCount.value = Number.isFinite(count) && count > 0 ? Math.floor(count) : 0
+  } catch {
+    relatedItems.value = []
+    relatedUnreadCount.value = 0
+  } finally {
+    relatedLoading.value = false
+  }
+}
 
 const quickLinks = [
   { to: '/imports', title: '导入与流水线', desc: '上传文件、登记导入并跟踪处理步骤' },
@@ -148,7 +195,10 @@ async function loadDashboard() {
   }
 }
 
-onMounted(loadDashboard)
+onMounted(() => {
+  loadDashboard()
+  loadRelated()
+})
 </script>
 
 <template>
@@ -157,6 +207,24 @@ onMounted(loadDashboard)
       <h1 class="dashboard-title">总览</h1>
       <p class="dashboard-subtitle">提效看板与最近审计动态</p>
     </header>
+
+    <section class="card assistant-card" aria-labelledby="assistant-title">
+      <div class="assistant-head">
+        <h2 id="assistant-title" class="section-title">智能体助手</h2>
+        <p class="assistant-desc">把难处理的文档或数据交给助手（F5 上线）</p>
+      </div>
+      <div class="assistant-row">
+        <input
+          v-model="assistantInput"
+          class="assistant-input"
+          type="text"
+          placeholder="例如：帮我整理这份周报里的待办事项"
+          aria-label="智能体助手输入"
+        />
+        <button type="button" class="btn btn-primary" @click="handleAssistantSend">发送</button>
+      </div>
+      <p v-if="assistantNotice" class="assistant-notice" role="status">{{ assistantNotice }}</p>
+    </section>
 
     <div v-if="loading" class="state-panel card" role="status" aria-live="polite">
       <span class="spinner" aria-hidden="true"></span>
@@ -190,7 +258,35 @@ onMounted(loadDashboard)
           </article>
         </div>
       </section>
+    </template>
 
+    <section class="related-section card" aria-labelledby="related-title">
+      <header class="section-head">
+        <div class="related-head-text">
+          <h2 id="related-title" class="section-title">与我有关</h2>
+          <span class="related-unread">未读 {{ relatedUnreadCount }}</span>
+        </div>
+        <RouterLink to="/inbox" class="section-link">查看全部</RouterLink>
+      </header>
+
+      <p v-if="relatedLoading" class="related-empty">加载中...</p>
+      <p v-else-if="!relatedItems.length" class="related-empty">目前没有与你相关的新消息</p>
+      <ul v-else class="related-list">
+        <li v-for="item in relatedItems" :key="item.id">
+          <RouterLink to="/inbox" class="related-item">
+            <span class="related-item-top">
+              <span class="status-badge badge--neutral related-type">
+                {{ notificationTypeText(item.type) }}
+              </span>
+              <span class="related-title">{{ item.title }}</span>
+            </span>
+            <span class="related-time font-mono">{{ formatNotificationTime(item.createdAt) }}</span>
+          </RouterLink>
+        </li>
+      </ul>
+    </section>
+
+    <template v-if="!loading && !error && !isEmpty">
       <section class="audit-section card" aria-labelledby="recent-audit-title">
         <header class="section-head">
           <h2 id="recent-audit-title" class="section-title">最近审计</h2>
@@ -269,6 +365,153 @@ onMounted(loadDashboard)
 .dashboard-subtitle {
   color: var(--color-text-secondary);
   font-size: 13px;
+}
+
+.assistant-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+  min-width: 0;
+}
+
+.assistant-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.assistant-desc {
+  color: var(--color-text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.assistant-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.assistant-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 38px;
+  padding: 8px 12px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-card);
+  color: var(--color-text);
+  transition:
+    border-color var(--transition-base),
+    box-shadow var(--transition-base);
+}
+
+.assistant-input:hover {
+  border-color: var(--color-text-muted);
+}
+
+.assistant-input:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+  border-color: var(--color-primary);
+}
+
+.assistant-notice {
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--color-accent-soft);
+  color: var(--color-primary);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.related-section {
+  padding: 18px;
+  min-width: 0;
+}
+
+.related-head-text {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.related-unread {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--color-accent-soft);
+  color: var(--color-primary);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.related-empty {
+  padding: 12px 0;
+  color: var(--color-text-muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.related-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.related-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background);
+  color: var(--color-text);
+  min-width: 0;
+  transition: border-color var(--transition-base);
+}
+
+.related-item:hover {
+  border-color: var(--color-accent);
+}
+
+.related-item-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+.related-type {
+  flex-shrink: 0;
+}
+
+.related-title {
+  min-width: 0;
+  color: var(--color-text);
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.related-time {
+  color: var(--color-text-muted);
+  font-size: 11px;
+  white-space: nowrap;
 }
 
 .state-panel {
