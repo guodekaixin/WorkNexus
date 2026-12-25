@@ -4,6 +4,7 @@ import { RouterLink, useRouter } from 'vue-router'
 import { get } from '../api/client'
 import { getNotifications } from '../api/notifications'
 import { getPendingResults } from '../api/assistant'
+import { authStore } from '../stores/auth'
 
 const router = useRouter()
 
@@ -104,9 +105,9 @@ async function loadRelated() {
 }
 
 const quickLinks = [
-  { to: '/imports', title: '导入与流水线', desc: '上传文件、登记导入并跟踪处理步骤' },
-  { to: '/reviews', title: '人工复核', desc: '处理复核队列与 Agent 建议' },
-  { to: '/documents', title: '文档与 ACL', desc: '查看文档分享、下发与访问授权' },
+  { to: '/pipeline', title: '流水线', desc: '查看处理任务进度，中断后从断点继续' },
+  { to: '/assistant-hub', title: '智能体助手', desc: '提问、上传文件，提交文本生成待确认结果' },
+  { to: '/library', title: '我的资料', desc: '查看可访问文档、共享与下发，发起导出申请' },
   { to: '/tasks', title: '任务书', desc: '发布任务书并跟踪进度回执' },
 ]
 
@@ -374,7 +375,13 @@ onMounted(() => {
       <section class="audit-section card" aria-labelledby="recent-audit-title">
         <header class="section-head">
           <h2 id="recent-audit-title" class="section-title">最近审计</h2>
-          <RouterLink to="/audit" class="section-link">查看全部</RouterLink>
+          <RouterLink
+            v-if="authStore.user && authStore.user.tier === 'TOP'"
+            to="/console"
+            class="section-link"
+          >
+            查看全部
+          </RouterLink>
         </header>
 
         <p v-if="!auditLogs.length" class="audit-empty">暂无审计记录</p>
