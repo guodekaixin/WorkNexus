@@ -37,28 +37,19 @@ const navGroups = [
     ],
   },
   {
-    label: '文档业务',
-    items: [
-      { to: '/imports', label: '导入与流水线' },
-      { to: '/reviews', label: '人工复核' },
-      { to: '/documents', label: '文档与 ACL' },
-    ],
-  },
-  {
     label: '协同',
     items: [
       { to: '/feed', label: '动态' },
       { to: '/inbox', label: '通知' },
-      { to: '/tasks', label: '任务书' },
       { to: '/chat', label: '会话' },
     ],
   },
   {
-    label: '治理与扩展',
+    label: '我的',
     items: [
-      { to: '/audit', label: '审计' },
-      { to: '/eval', label: '评测' },
-      { to: '/agent', label: 'Agent 与 MCP' },
+      { to: '/library', label: '我的资料' },
+      { to: '/my-tasks', label: '我的任务' },
+      { to: '/me', label: '个人中心' },
     ],
   },
 ]
@@ -206,7 +197,7 @@ onBeforeUnmount(() => {
         <span class="brand-mark" aria-hidden="true">W</span>
         <div class="brand-text">
           <span class="brand-name">WorkNexus</span>
-          <span class="brand-subtitle">智能文档工作台</span>
+          <span class="brand-subtitle">企业协同平台</span>
         </div>
       </div>
 
@@ -236,7 +227,7 @@ onBeforeUnmount(() => {
         </div>
       </nav>
 
-      <p class="sidebar-footer">WorkNexus v1 控制台</p>
+      <p class="sidebar-footer">WorkNexus 企业协同平台</p>
     </aside>
 
     <div class="shell-body">

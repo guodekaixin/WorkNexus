@@ -144,6 +144,10 @@ export function put(path, body, options = {}) {
   return request(path, jsonRequestOptions('PUT', body, options))
 }
 
+export function del(path, options = {}) {
+  return request(path, { ...options, method: 'DELETE' })
+}
+
 function toFormData(fields) {
   if (fields instanceof FormData) return fields
   const formData = new FormData()

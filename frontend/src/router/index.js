@@ -1,12 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import ImportsView from '../views/ImportsView.vue'
-import ReviewsView from '../views/ReviewsView.vue'
-import DocumentsView from '../views/DocumentsView.vue'
 import TasksView from '../views/TasksView.vue'
 import ChatView from '../views/ChatView.vue'
-import AuditView from '../views/AuditView.vue'
-import EvalView from '../views/EvalView.vue'
-import AgentView from '../views/AgentView.vue'
 import LoginView from '../views/LoginView.vue'
 import WelcomeView from '../views/WelcomeView.vue'
 import DashboardView from '../views/DashboardView.vue'
@@ -14,6 +8,9 @@ import ConsoleView from '../views/ConsoleView.vue'
 import FeedView from '../views/FeedView.vue'
 import InboxView from '../views/InboxView.vue'
 import AssistantView from '../views/AssistantView.vue'
+import LibraryView from '../views/LibraryView.vue'
+import MyTasksView from '../views/MyTasksView.vue'
+import MeView from '../views/MeView.vue'
 import { authStore, initAuth } from '../stores/auth'
 import { getBootstrapState } from '../api/bootstrap'
 
@@ -65,33 +62,15 @@ const routes = [
   },
   {
     path: '/imports',
-    name: 'imports',
-    component: ImportsView,
-    meta: {
-      title: '导入与流水线',
-      phase: 'W10-2 / W10-3',
-      note: '文件上传、导入登记、流水线执行、SSE 进度与步骤快照已实现。',
-    },
+    redirect: '/assistant-hub',
   },
   {
     path: '/reviews',
-    name: 'reviews',
-    component: ReviewsView,
-    meta: {
-      title: '人工复核',
-      phase: 'W10-4',
-      note: '人工复核队列、改判与采纳 Agent 建议已实现。',
-    },
+    redirect: '/assistant-hub',
   },
   {
     path: '/documents',
-    name: 'documents',
-    component: DocumentsView,
-    meta: {
-      title: '文档与 ACL',
-      phase: 'W10-5',
-      note: '文档分享、下发、接收/拒绝/撤销、只读查看与 ACL 到期回收已实现。',
-    },
+    redirect: '/library',
   },
   {
     path: '/tasks',
@@ -131,33 +110,33 @@ const routes = [
   },
   {
     path: '/audit',
-    name: 'audit',
-    component: AuditView,
-    meta: {
-      title: '审计',
-      phase: 'W10-8',
-      note: '审计日志查询与跨范围读取登记已实现。',
-    },
+    redirect: '/me',
   },
   {
     path: '/eval',
-    name: 'eval',
-    component: EvalView,
-    meta: {
-      title: '评测',
-      phase: 'W10-8',
-      note: '评测跑批与指标结果查看已实现。',
-    },
+    redirect: '/me',
   },
   {
     path: '/agent',
-    name: 'agent',
-    component: AgentView,
-    meta: {
-      title: 'Agent 与 MCP',
-      phase: 'W10-9',
-      note: 'MCP 控制台（initialize、tools/list、tools/call）已实现。',
-    },
+    redirect: '/assistant-hub',
+  },
+  {
+    path: '/library',
+    name: 'library',
+    component: LibraryView,
+    meta: { title: '我的资料' },
+  },
+  {
+    path: '/my-tasks',
+    name: 'my-tasks',
+    component: MyTasksView,
+    meta: { title: '我的任务' },
+  },
+  {
+    path: '/me',
+    name: 'me',
+    component: MeView,
+    meta: { title: '个人中心' },
   },
 ]
 
