@@ -53,7 +53,8 @@ public class AuthService {
                 access.username(),
                 access.roles(),
                 access.permissions(),
-                issued.expiresAt());
+                issued.expiresAt(),
+                access.tier());
     }
 
     public Profile currentProfile() {
@@ -65,7 +66,12 @@ public class AuthService {
         if (access == null) {
             throw AuthException.unauthenticated();
         }
-        return new Profile(access.userId(), access.username(), access.roles(), access.permissions());
+        return new Profile(
+                access.userId(),
+                access.username(),
+                access.roles(),
+                access.permissions(),
+                access.tier());
     }
 
     public record LoginResult(
@@ -74,13 +80,15 @@ public class AuthService {
             String username,
             List<String> roles,
             List<String> permissions,
-            long expiresAt) {
+            long expiresAt,
+            String tier) {
     }
 
     public record Profile(
             Long userId,
             String username,
             List<String> roles,
-            List<String> permissions) {
+            List<String> permissions,
+            String tier) {
     }
 }

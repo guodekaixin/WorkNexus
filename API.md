@@ -206,7 +206,8 @@ JSON-RPC 2.0 子集，统一入口：`POST /mcp`，请求体包含 `jsonrpc`、`
 | 403 | `code="40303"`，`message="禁止下级向上级下发文档"` | 下发方向校验拒绝 | `POST /api/documents/{id}/distribute` 源用户为目标用户的下级（组织树或角色树判定），同时写入 `DISTRIBUTE_DIRECTION_DENIED` 审计 |
 | 409 | `{"message": "回归阻断：..."}` | 评测回归阻断 | `POST /api/eval/runs` 本次保真度低于最新基线超过容差 0.02，事务回滚 |
 | 409 | `code="40901"`，`message="顶级账户已存在"` | 顶级账户唯一约束 | `POST /api/bootstrap/top-admin` 已存在 `is_top_admin=1` 的用户时拒绝重复创建 |
-| 400 | `code="40001"`，`message=...` | 参数错误 | JSON 非法、必填字段缺失、枚举/范围非法（如 `itemsJson`/`attachmentsJson` 非 JSON 数组、`progress` 超出 0-100、无效 `mode`/`status`、`expiresAt` 格式错误等）；`POST /api/audit-logs/cross-scope-read` 的参数错误返回 `{"error": "..."}`；`POST /api/bootstrap/top-admin` 用户名为空/长度不在 3-64 或口令为空/不足 8 位 |
+| 400 | `code="40001"`，`message=...` | 参数错误 | JSON 非法、必填字段缺失、枚举/范围非法（如 `itemsJson`/`attachmentsJson` 非 JSON 数组、`progress` 超出 0-100、无效 `mode`/`status`、`expiresAt` 格式错误等）；`POST /api/audit-logs/cross-scope-read` 的参数错误返回 `{"error": "..."}`；`POST /api/bootstrap/top-admin` 用户名为空/长度不在 3-64 或口令为空/不足 8 位；F3 控制台分发/启停/审批参数与状态非法（含 `tier=TOP`、停用顶级账户、审批单不存在或已处理） |
+| 403 | `code="40304"`，`message="权限不足"` | 权限不足 | 已认证但缺少接口所需权限，如 UPPER/LOWER 访问 `/api/console/**` 或 `POST /api/approvals/{id}/decision` |
 
 ## 12. 登录鉴权与 RBAC（W9-1）
 
@@ -225,8 +226,10 @@ JSON-RPC 2.0 子集，统一入口：`POST /mcp`，请求体包含 `jsonrpc`、`
 
 | 方法 | 路径 | 请求体 | 说明 |
 | --- | --- | --- | --- |
-| POST | `/api/auth/login` | `{username, password}` | 校验 `user.status=ACTIVE` 与 `password_hash`（PBKDF2WithHmacSHA256，格式 `pbkdf2_sha256$iterations$saltB64$hashB64`）；返回 `{token, userId, username, roles, permissions, expiresAt}`（`expiresAt` 为毫秒时间戳）；口令错误/用户不存在/禁用返回 401 `{"code":"40100","message":"用户名或口令错误"}` |
-| GET | `/api/auth/me` | 无 | 需 `Authorization: Bearer <token>`；返回 `{userId, username, roles, permissions}` |
+| POST | `/api/auth/login` | `{username, password}` | 校验 `user.status=ACTIVE` 与 `password_hash`（PBKDF2WithHmacSHA256，格式 `pbkdf2_sha256$iterations$saltB64$hashB64`）；返回 `{token, userId, username, roles, permissions, expiresAt, tier}`（`expiresAt` 为毫秒时间戳，`tier` 为 `TOP`/`UPPER`/`LOWER`）；口令错误/用户不存在/禁用返回 401 `{"code":"40100","message":"用户名或口令错误"}` |
+| GET | `/api/auth/me` | 无 | 需 `Authorization: Bearer <token>`；返回 `{userId, username, roles, permissions, tier}` |
+
+层级 `tier` 推导规则：角色编码含 `CEO` 为 `TOP`，含 `VP` 或 `DEPT_MANAGER` 为 `UPPER`，其余为 `LOWER`。
 
 令牌格式：`base64url(payload).base64url(HMAC-SHA256(payload))`，payload 为 JSON `{uid, username, exp}`（`exp` 毫秒），常量时间比对签名；无效/过期/篡改返回 401 `{"code":"40100","message":"未登录或令牌无效"}`。
 
@@ -250,5 +253,36 @@ JSON-RPC 2.0 子集，统一入口：`POST /mcp`，请求体包含 `jsonrpc`、`
 | `doc:distribute` | POST `/api/distribution/**`、`/api/distributions/**`、`/api/documents/**/share`、`/api/documents/**/distribute` |
 | `task:write` | POST/PUT `/api/tasks/**`、`/api/reviews/**` |
 | `user:manage` / `role:manage` | `/api/users/**` 或 `/api/user/**` / `/api/roles/**` 或 `/api/role/**`（管理端点保留映射） |
+| `top:console` | `/api/console/**`（任意方法）、`POST /api/approvals/{id}/decision` |
 
-已认证但缺少所需权限返回 403 `{"code":"40304","message":"权限不足"}`。
+已认证但缺少所需权限返回 403 `{"code":"40304","message":"权限不足"}`。`top:console` 由 V7 迁移写入并授予 `code=CEO` 角色；UPPER/LOWER 访问 `/api/console/**` 或审批决定接口均返回 403 `40304`。
+
+## 13. 顶级控制台与审批（F3）
+
+所有接口需有效 Bearer 令牌；`/api/console/**` 仅拥有 `top:console` 的顶级账户（`tier=TOP`）可访问，非顶级返回 403 `{"code":"40304","message":"权限不足"}`。
+
+### 顶级控制台 ConsoleController
+
+| 方法 | 路径 | 请求体 / 查询参数 | 说明 |
+| --- | --- | --- | --- |
+| GET | `/api/console/summary` | 无 | 真实 SQL 统计，返回 `{userCount, tierCounts:{TOP,UPPER,LOWER}, pendingApprovals, documentCount, taskCount, auditCount}`；`taskCount` 统计 `process_task` 行数，`auditCount` 统计 `audit_log` 行数 |
+| GET | `/api/console/users` | 无 | 返回用户列表 `[{userId, username, realName, deptId, status, roles, tier, isTopAdmin, createdAt}]`；不返回任何口令或哈希 |
+| POST | `/api/console/users` | Body：`{username, password, realName?, tier:"UPPER"\|"LOWER", deptId?}` | 创建分发账号：校验用户名 3-64 且唯一、口令非空且长度 8-128、`tier` 只能为 `UPPER` 或 `LOWER`（传 `TOP` 返回 400 `40001`）；`UPPER` 绑定 `VP` 角色，`LOWER` 绑定 `STAFF` 角色；`deptId` 省略用根部门，给定则必须存在；同一事务写 `user`（`is_top_admin=NULL`、`status=ACTIVE`、PBKDF2 哈希）、`user_role`、`approval`（`apply_type='ROLE'`、`applicant_id=approver_id=顶级`、`status='APPROVED'`、`payload` 含 `username/tier/roleCode`）与 `audit_log(action='TOP_DISTRIBUTED_ACCOUNT')`；返回 `{userId, username, tier, roles}`，不含口令或哈希 |
+| PATCH | `/api/console/users/{id}/status` | Path：`id`(userId)；Body：`{status:"ACTIVE"\|"DISABLED"}` | 启停账号；禁止停用 `is_top_admin=1` 的顶级账户或当前登录者本人（400 `40001`）；写 `audit_log(action='TOP_TOGGLE_USER_STATUS')`；返回 `{userId, status}`；停用后该账号登录返回 401 `40100` |
+| GET | `/api/console/approvals` | 无 | 按 `id` 倒序返回审批列表 `[{id, applyType, applicantId, approverId, payload, status, createdAt, handledAt}]` |
+| GET | `/api/console/audit` | 无 | 返回最近 50 条审计 `[{id, operatorId, action, targetType, targetId, createdAt}]`（按 `id` 倒序） |
+
+### 审批 ApprovalController
+
+| 方法 | 路径 | 请求体 | 说明 |
+| --- | --- | --- | --- |
+| POST | `/api/approvals` | Body：`{applyType:"ROLE"\|"DEPT"\|"POSITION", payload: Object}` | 所有已登录用户可提交；插入 `status='PENDING'` 的 `approval`，`applicant_id=当前登录用户`、`approver_id=顶级账户 id`；返回审批单对象 `{id, applyType, applicantId, approverId, payload, status, createdAt, handledAt}`；`applyType` 非法返回 400 `40001` |
+| POST | `/api/approvals/{id}/decision` | Body：`{decision:"APPROVED"\|"REJECTED"}` | 仅顶级可调用（`top:console` 权限约束，非顶级返回 403 `40304`）；审批单不存在或已处理返回 400 `40001`；更新 `status`、`handled_at`、`approver_id` 并写 `audit_log(action='TOP_DECIDE_APPROVAL', target_type='APPROVAL')`；返回审批单对象 |
+
+F3 错误场景汇总：
+
+| HTTP 状态 | 错误码 | 场景 |
+| --- | --- | --- |
+| 400 | `40001` | 创建账号参数非法（用户名长度、重复用户名、口令长度、`tier=TOP` 或非 `UPPER/LOWER`、部门不存在）、停用顶级账户或本人、审批 `applyType`/`decision` 非法、审批单不存在或已处理 |
+| 403 | `40304` | UPPER/LOWER 访问 `/api/console/**`、创建控制台账号、调用审批决定接口 |
+| 401 | `40100` | 账号被停用（`status=DISABLED`）后登录；停用后旧令牌访问任意受保护接口 |

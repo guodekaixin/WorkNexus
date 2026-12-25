@@ -13,6 +13,7 @@ public final class RbacPolicy {
     public static final String TASK_WRITE = "task:write";
     public static final String USER_MANAGE = "user:manage";
     public static final String ROLE_MANAGE = "role:manage";
+    public static final String TOP_CONSOLE = "top:console";
 
     private static final Set<String> WRITE_METHODS = Set.of("POST", "PUT", "DELETE");
     private static final Set<String> TASK_WRITE_METHODS = Set.of("POST", "PUT");
@@ -23,6 +24,17 @@ public final class RbacPolicy {
     public static String requiredPermission(String method, String path) {
         String m = method == null ? "" : method.toUpperCase();
         String p = path == null ? "" : path;
+
+        // 顶级控制台及其子路径仅顶级（top:console）可访问
+        if (under(p, "/api/console")) {
+            return TOP_CONSOLE;
+        }
+        // 审批决定仅顶级可调用；提交审批（POST /api/approvals）仅要求已登录
+        if ("POST".equals(m)
+                && p.startsWith("/api/approvals/")
+                && p.endsWith("/decision")) {
+            return TOP_CONSOLE;
+        }
 
         // 下发：具体规则优先于 /api/documents/** 的 doc:write
         if ("POST".equals(m)) {

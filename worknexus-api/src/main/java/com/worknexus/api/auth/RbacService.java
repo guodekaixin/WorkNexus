@@ -1,6 +1,7 @@
 package com.worknexus.api.auth;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -24,7 +25,26 @@ import org.springframework.stereotype.Service;
 @Service
 public class RbacService {
 
+    public static final String TIER_TOP = "TOP";
+    public static final String TIER_UPPER = "UPPER";
+    public static final String TIER_LOWER = "LOWER";
+
     private final JdbcTemplate jdbcTemplate;
+
+    /**
+     * 三层层级推导：含 CEO -> TOP，含 VP 或 DEPT_MANAGER -> UPPER，其余 -> LOWER。
+     */
+    public static String tierOf(Collection<String> roleCodes) {
+        if (roleCodes != null) {
+            if (roleCodes.contains("CEO")) {
+                return TIER_TOP;
+            }
+            if (roleCodes.contains("VP") || roleCodes.contains("DEPT_MANAGER")) {
+                return TIER_UPPER;
+            }
+        }
+        return TIER_LOWER;
+    }
 
     public RbacService(JdbcTemplate jdbcTemplate) {
         this.jdbcTemplate = jdbcTemplate;
@@ -51,7 +71,8 @@ public class RbacService {
                 Long.class,
                 userId);
         if (assignedRoleIds.isEmpty()) {
-            return new UserAccess(userId, username, List.of(), List.of());
+            return new UserAccess(
+                    userId, username, List.of(), List.of(), tierOf(List.of()));
         }
 
         Map<Long, RoleNode> rolesById = new HashMap<>();
@@ -82,7 +103,8 @@ public class RbacService {
                 userId,
                 username,
                 new ArrayList<>(roleCodes),
-                new ArrayList<>(effectivePermissions));
+                new ArrayList<>(effectivePermissions),
+                tierOf(roleCodes));
     }
 
     private Map<Long, RoleGrants> loadGrantRows() {
@@ -155,7 +177,11 @@ public class RbacService {
     }
 
     public record UserAccess(
-            Long userId, String username, List<String> roles, List<String> permissions) {
+            Long userId,
+            String username,
+            List<String> roles,
+            List<String> permissions,
+            String tier) {
 
         public boolean hasPermission(String permission) {
             return permission != null && permissions.contains(permission);
