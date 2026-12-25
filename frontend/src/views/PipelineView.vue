@@ -1,6 +1,11 @@
 <script setup>
 import { onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { listPipelineTasks, resumePipeline } from '../api/pipeline'
+import ReviewPanel from '../components/ReviewPanel.vue'
+
+const route = useRoute()
+const activeTab = ref(route.query.tab === 'reviews' ? 'reviews' : 'tasks')
 
 const STEPS = ['PARSE', 'RECONSTRUCT', 'VALIDATE', 'CLASSIFY', 'ARCHIVE']
 const TERMINAL_STATUSES = ['DONE', 'FAILED', 'MANUAL_REVIEW']
@@ -81,11 +86,30 @@ onMounted(loadTasks)
 <template>
   <div class="page-shell f61-pipeline">
     <header class="page-head">
-      <h1 class="page-title">流水线断点续跑</h1>
-      <p class="page-subtitle">查看处理任务的进度与已完成步骤，对未进入终态的任务从检查点继续执行。</p>
+      <h1 class="page-title">流水线</h1>
+      <p class="page-subtitle">查看处理任务进度与断点续跑，处理人工复核改判与 Agent 建议采纳。</p>
     </header>
 
-    <section class="card list-card">
+    <div class="tabs" role="tablist">
+      <button
+        type="button"
+        class="tab-btn"
+        :class="{ active: activeTab === 'tasks' }"
+        @click="activeTab = 'tasks'"
+      >
+        处理任务
+      </button>
+      <button
+        type="button"
+        class="tab-btn"
+        :class="{ active: activeTab === 'reviews' }"
+        @click="activeTab = 'reviews'"
+      >
+        人工复核
+      </button>
+    </div>
+
+    <section v-if="activeTab === 'tasks'" class="card list-card">
       <div class="list-head">
         <h2>处理任务</h2>
         <button type="button" class="btn btn-ghost" :disabled="loading" @click="loadTasks">
@@ -146,12 +170,39 @@ onMounted(loadTasks)
         </article>
       </div>
     </section>
+
+    <ReviewPanel v-if="activeTab === 'reviews'" />
   </div>
 </template>
 
 <style scoped>
 .f61-pipeline {
   min-width: 0;
+}
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+.tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-card);
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.tab-btn.active {
+  border-color: var(--color-primary);
+  background: var(--color-accent-soft);
+  color: var(--color-primary);
 }
 .list-card {
   padding: var(--space-4);

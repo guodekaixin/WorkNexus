@@ -65,7 +65,7 @@ const routes = [
     path: '/pipeline',
     name: 'pipeline',
     component: PipelineView,
-    meta: { title: '流水线断点续跑' },
+    meta: { title: '流水线' },
   },
   {
     path: '/imports',
@@ -73,11 +73,11 @@ const routes = [
   },
   {
     path: '/reviews',
-    redirect: '/assistant-hub',
+    redirect: '/pipeline?tab=reviews',
   },
   {
     path: '/documents',
-    redirect: '/library',
+    redirect: '/library?tab=share',
   },
   {
     path: '/tasks',
@@ -121,7 +121,7 @@ const routes = [
   },
   {
     path: '/eval',
-    redirect: '/me',
+    redirect: '/console',
   },
   {
     path: '/agent',

@@ -43,6 +43,7 @@ const navGroups = [
       { to: '/feed', label: '动态' },
       { to: '/inbox', label: '通知' },
       { to: '/chat', label: '会话' },
+      { to: '/tasks', label: '任务书' },
     ],
   },
   {

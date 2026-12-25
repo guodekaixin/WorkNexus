@@ -1325,6 +1325,8 @@ git ls-files | grep -E '(^|/)(\.env|.*\.log|target/|dist/)' || echo "clean"
 
 | R1 总览快捷入口与审计链接修正（已完成） | `frontend/src/views/DashboardView.vue`：`quickLinks` 改为 `/pipeline` 流水线、`/assistant-hub` 智能体助手、`/library` 我的资料、`/tasks` 任务书；引入 `authStore`，审计区「查看全部」改为仅 `authStore.user.tier === 'TOP'` 时显示并指向 `/console`；新增 `docs/REMAINING-TASKS.md` 盘点 F7 收口后待办（R1 小改、R2 界面入口恢复、R3 导航缺口、R4 视觉打磨、R5 真实数据、R6 大项 backlog） | `npm run build` 成功（73 modules，JS 261.46kB / CSS 85.79kB）；真实服务 18090（`AUTH_ENABLED=true`）+ 5173 浏览器实测顶级账号登录后总览 4 张快捷卡片 href 与标题分别为 `/pipeline`、`/assistant-hub`、`/library`、`/tasks`，审计区链接为 `/console` 且文案「查看全部」，0 error-banner；验收账号 `r1_probe` 与审计/通知数据已 SQL 清理（`user` 4、顶级账户 0、`audit_log` 0），18090/5173 无监听，MySQL/MinIO/Qdrant 已停止 |
 
+| R2 恢复人工复核、分享与下发、评测入口与任务书导航（已完成） | 新增 `frontend/src/components/ReviewPanel.vue`（复用 F6 删除的 `ReviewsView`，去掉页头）、`SharePanel.vue`（复用 `DocumentsView`）、`EvalPanel.vue`（复用 `EvalView`）；`PipelineView.vue` 加「处理任务 / 人工复核」页签并读 `query.tab`；`LibraryView.vue` 加「分享与下发」页签并读 `query.tab`、跳过计数徽标；`ConsoleView.vue` 加「评测」区块与副标题；`AppShell.vue` 协同分组补「任务书」；`router/index.js` `/reviews` -> `/pipeline?tab=reviews`、`/documents` -> `/library?tab=share`、`/eval` -> `/console`，`/pipeline` 标题改为「流水线」；新增 `docs/R2A-FRONTEND-TASK.md`、`docs/R2B-FRONTEND-TASK.md`，更新 `docs/REMAINING-TASKS.md` | `npm run build` 成功（82 modules，JS 291.11kB / CSS 98.65kB）；真实服务 18090（`AUTH_ENABLED=true`）+ 5173 浏览器实测顶级账号登录后：导航出现「任务书」指向 `/tasks`；打开 `/reviews` 落到 `/pipeline?tab=reviews` 且「人工复核」页签激活、显示状态筛选与复核列表（0 条无报错）；打开 `/documents` 落到 `/library?tab=share` 且「分享与下发」页签激活、显示文档分享/文档下发/我的下发面板；打开 `/eval` 落到 `/console` 并显示「评测」区块与评测跑批表单；全程 0 error-banner；验收账号 `r1_probe` 与审计/通知数据已 SQL 清理（`user` 4、顶级账户 0、`audit_log` 0），18090/5173 无监听，MySQL/MinIO/Qdrant 已停止 |
+
 ## 14. 测试策略
 
 | 层级 | 内容 | 工具 |

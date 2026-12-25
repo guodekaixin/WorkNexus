@@ -1,13 +1,18 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { getMyFiles, getSharedWithMe, getDistributions, getAssistantOutputs } from '../api/library'
 import { createExport, confirmExport, cancelExport, listExports } from '../api/exports'
+import SharePanel from '../components/SharePanel.vue'
+
+const route = useRoute()
 
 const TABS = [
   { key: 'files', label: '我的文件' },
   { key: 'shared', label: '共享给我' },
   { key: 'distributions', label: '我发起的下发' },
   { key: 'outputs', label: '助手产出' },
+  { key: 'share', label: '分享与下发' },
 ]
 
 const activeTab = ref('files')
@@ -139,6 +144,10 @@ async function cancelPending() {
 }
 
 onMounted(() => {
+  const tab = route.query.tab
+  if (typeof tab === 'string' && TABS.some((item) => item.key === tab)) {
+    activeTab.value = tab
+  }
   loadAll()
   loadExports()
 })
@@ -207,11 +216,12 @@ onMounted(() => {
           @click="activeTab = tab.key"
         >
           {{ tab.label }}
-          <span class="badge">{{ currentRows.length }}</span>
+          <span v-if="tab.key !== 'share'" class="badge">{{ currentRows.length }}</span>
         </button>
       </div>
 
-      <div v-if="loading" class="state-loading">加载中…</div>
+      <SharePanel v-if="activeTab === 'share'" />
+      <div v-else-if="loading" class="state-loading">加载中…</div>
       <div v-else-if="error" class="state-error">{{ error }}</div>
       <div v-else-if="currentRows.length === 0" class="state-empty">当前分类下暂无记录。</div>
       <div v-else class="f6-table-wrap">

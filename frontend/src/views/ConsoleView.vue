@@ -8,6 +8,7 @@ import {
   getConsoleUsers,
   setConsoleUserStatus,
 } from '../api/console'
+import EvalPanel from '../components/EvalPanel.vue'
 
 const TIER_LABELS = { TOP: '顶级', UPPER: '上级', LOWER: '下级' }
 const STATUS_LABELS = { ACTIVE: '启用', DISABLED: '停用' }
@@ -282,7 +283,7 @@ onMounted(() => {
   <section class="console-view">
     <header class="page-header">
       <h1 class="page-title">顶级控制台</h1>
-      <p class="page-subtitle">账号分发、启停管理、审批记录与最近审计</p>
+      <p class="page-subtitle">账号分发、启停管理、评测、审批记录与最近审计</p>
     </header>
 
     <section class="card panel" aria-labelledby="console-summary-title">
@@ -477,6 +478,16 @@ onMounted(() => {
         </div>
         <p v-else-if="approvalsLoaded" class="empty-hint">暂无审批记录。</p>
         <p v-else-if="!approvalsError" class="empty-hint">暂无审批记录</p>
+      </section>
+
+      <section class="card panel" aria-labelledby="console-eval-title">
+        <div class="panel-head">
+          <div>
+            <h2 id="console-eval-title" class="panel-title">评测</h2>
+            <p class="panel-desc">评测跑批与指标结果查看</p>
+          </div>
+        </div>
+        <EvalPanel />
       </section>
 
       <section class="card panel" aria-labelledby="console-audit-title">
