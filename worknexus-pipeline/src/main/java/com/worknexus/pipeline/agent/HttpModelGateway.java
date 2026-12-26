@@ -134,6 +134,55 @@ public class HttpModelGateway implements ModelGateway {
         return new ClassifyResult(categoryId, confidence, reason);
     }
 
+    @Override
+    public List<TaskItemDraft> extractTaskItems(String rawText) {
+        List<TaskItemDraft> items = extractTaskItemsViaModel(rawText);
+        if (items != null && !items.isEmpty()) {
+            return items;
+        }
+        return fallbackGateway.extractTaskItems(rawText);
+    }
+
+    private List<TaskItemDraft> extractTaskItemsViaModel(String rawText) {
+        try {
+            Map<String, Object> parsed = chatForJson(modelSmall,
+                    "You are WorkNexus task breakdown model. Respond with strict JSON only: "
+                            + "{\"items\":[{\"title\":\"\",\"description\":\"\",\"dueHint\":\"\"}]}. "
+                            + "Split the user's work arrangement into task items; dueHint may be empty.",
+                    rawText == null ? "" : rawText);
+            if (parsed == null) {
+                return null;
+            }
+            Object rawItems = parsed.get("items");
+            if (!(rawItems instanceof List<?> rows)) {
+                return null;
+            }
+            List<TaskItemDraft> items = new ArrayList<>();
+            int limit = Math.min(rows.size(), StubModelGateway.TASK_DRAFT_MAX_ITEMS);
+            for (int i = 0; i < limit; i++) {
+                Map<String, Object> row = asMap(rows.get(i));
+                if (row == null) {
+                    continue;
+                }
+                Object rawTitle = row.get("title");
+                String title = rawTitle instanceof String text ? text.trim() : "";
+                if (title.isEmpty()) {
+                    continue;
+                }
+                Object rawDescription = row.get("description");
+                String description = rawDescription instanceof String text ? text.trim() : "";
+                Object rawDueHint = row.get("dueHint");
+                String dueHint = rawDueHint instanceof String text && !text.isBlank()
+                        ? text.trim()
+                        : null;
+                items.add(new TaskItemDraft(title, description, dueHint));
+            }
+            return items;
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
     private boolean categoryExists(long categoryId) {
         Integer count = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM category WHERE id = ?", Integer.class, categoryId);

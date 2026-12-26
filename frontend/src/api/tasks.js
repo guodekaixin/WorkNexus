@@ -4,6 +4,10 @@ export function createTemplate(body) {
   return post('/tasks/task-templates', body)
 }
 
+export function draftTaskItems(text) {
+  return post('/tasks/task-books/draft-items', { text })
+}
+
 export function createBook(body) {
   return post('/tasks/task-books', body)
 }

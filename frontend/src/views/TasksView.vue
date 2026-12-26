@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import {
   createBook,
   createTemplate,
+  draftTaskItems,
   getSummary,
   getWeeklyReport,
   publishBook,
@@ -24,6 +25,12 @@ const templateCreatedBy = ref('')
 const templateBusy = ref(false)
 const templateError = ref(null)
 const templateResult = ref(null)
+
+const draftText = ref('')
+const draftItems = ref([])
+const draftBusy = ref(false)
+const draftError = ref(null)
+const draftNotice = ref('')
 
 const bookTemplateId = ref('')
 const bookTitle = ref('')
@@ -150,6 +157,64 @@ async function handleCreateTemplate() {
   } finally {
     templateBusy.value = false
   }
+}
+
+async function handleDraftItems() {
+  if (draftBusy.value) return
+  draftError.value = null
+  draftNotice.value = ''
+  const rawText = draftText.value
+  const text = rawText.trim()
+  if (!text) {
+    draftError.value = validationError('请输入要拆解的文字')
+    return
+  }
+  if (rawText.length > 2000) {
+    draftError.value = validationError('文字长度不能超过 2000 字')
+    return
+  }
+  draftBusy.value = true
+  try {
+    const result = await draftTaskItems(text)
+    const items = result && Array.isArray(result.items) ? result.items : []
+    if (!items.length) {
+      draftItems.value = []
+      draftError.value = validationError('没有识别到可用的任务项')
+      return
+    }
+    draftItems.value = items.map((item) => ({
+      title: item.title ?? '',
+      description: item.description ?? '',
+      dueHint: item.dueHint ?? '',
+    }))
+  } catch (cause) {
+    draftItems.value = []
+    draftError.value = describeError(cause)
+  } finally {
+    draftBusy.value = false
+  }
+}
+
+function removeDraftItem(index) {
+  draftItems.value.splice(index, 1)
+}
+
+function handleApplyDraft() {
+  if (!draftItems.value.length) return
+  const items = draftItems.value.map((item, index) => {
+    const title = String(item.title ?? '').trim()
+    const description = String(item.description ?? '').trim()
+    const dueHint = String(item.dueHint ?? '').trim()
+    return {
+      key: `item-${index + 1}`,
+      title,
+      description: dueHint ? `${description}（建议截止：${dueHint}）` : description,
+    }
+  })
+  templateItemsJson.value = JSON.stringify(items)
+  draftItems.value = []
+  draftText.value = ''
+  draftNotice.value = `已应用 ${items.length} 条任务项到 itemsJson，可继续编辑或创建模板`
 }
 
 async function handleCreateBook() {
@@ -380,8 +445,7 @@ function handleDownloadReport() {
       <section class="card panel" aria-labelledby="template-title">
         <h2 id="template-title" class="panel-title">任务书模板</h2>
         <p class="panel-desc">
-          POST /api/tasks/task-templates：itemsJson 必须为 JSON 数组，元素为含 title/description/
-          key/sort/due_at 的对象。
+          填写模板名称与任务项列表；可以先粘贴一段文字，让助手帮你拆解成条目。
         </p>
 
         <div v-if="templateError" class="error-banner" role="alert">
@@ -414,6 +478,76 @@ function handleDownloadReport() {
               required
               aria-label="模板任务项 JSON 数组"
             ></textarea>
+          </div>
+          <div class="draft-panel">
+            <h3 class="sub-title">智能拆解</h3>
+            <div class="field">
+              <label class="field-label" for="tpl-draft-text">粘贴工作安排</label>
+              <textarea
+                id="tpl-draft-text"
+                v-model="draftText"
+                class="field-input field-textarea"
+                rows="4"
+                maxlength="2000"
+                placeholder="粘贴一段工作安排，例如：1. 3月15日前提交报销单；2. 本周五完成周报"
+                aria-label="待拆解的工作安排文字"
+              ></textarea>
+            </div>
+            <div v-if="draftError" class="error-banner" role="alert">
+              <span v-if="draftError.code" class="error-code font-mono">{{ draftError.code }}</span>
+              <span>{{ draftError.message }}</span>
+            </div>
+            <div class="form-actions">
+              <button
+                type="button"
+                class="btn"
+                :disabled="draftBusy"
+                @click="handleDraftItems"
+              >
+                {{ draftBusy ? '拆解中...' : '智能拆解' }}
+              </button>
+            </div>
+            <ul v-if="draftItems.length" class="draft-list">
+              <li v-for="(item, index) in draftItems" :key="index" class="draft-item">
+                <div class="draft-fields">
+                  <div class="field">
+                    <label class="field-label" :for="`tpl-draft-title-${index}`">标题</label>
+                    <input
+                      :id="`tpl-draft-title-${index}`"
+                      v-model="item.title"
+                      class="field-input"
+                      type="text"
+                    />
+                  </div>
+                  <div class="field">
+                    <label class="field-label" :for="`tpl-draft-desc-${index}`">说明</label>
+                    <input
+                      :id="`tpl-draft-desc-${index}`"
+                      v-model="item.description"
+                      class="field-input"
+                      type="text"
+                    />
+                  </div>
+                  <div class="field">
+                    <label class="field-label" :for="`tpl-draft-due-${index}`">建议截止</label>
+                    <input
+                      :id="`tpl-draft-due-${index}`"
+                      v-model="item.dueHint"
+                      class="field-input"
+                      type="text"
+                      placeholder="可空，如 3月15日 / 本周五"
+                    />
+                  </div>
+                </div>
+                <button type="button" class="btn" @click="removeDraftItem(index)">删除</button>
+              </li>
+            </ul>
+            <div v-if="draftItems.length" class="form-actions">
+              <button type="button" class="btn btn-primary" @click="handleApplyDraft">
+                应用到任务项
+              </button>
+            </div>
+            <div v-if="draftNotice" class="success-banner" role="status">{{ draftNotice }}</div>
           </div>
           <div class="field-row">
             <div class="field">
@@ -1082,6 +1216,43 @@ function handleDownloadReport() {
   word-break: break-word;
 }
 
+.draft-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background);
+}
+
+.draft-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.draft-item {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-card);
+}
+
+.draft-fields {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+
 .font-mono {
   font-family: var(--font-mono);
 }
@@ -1094,8 +1265,14 @@ function handleDownloadReport() {
 
 @media (max-width: 639px) {
   .field-row,
-  .meta-grid {
+  .meta-grid,
+  .draft-fields {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .draft-item {
+    flex-direction: column;
+    align-items: stretch;
   }
 
   .field-input--compact {

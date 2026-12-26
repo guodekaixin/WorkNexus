@@ -37,8 +37,22 @@ public interface ModelGateway {
     ClassifyResult classify(String prompt, String docType);
 
     /**
+     * 从一段工作安排文字中拆解出任务项草稿。
+     *
+     * @param rawText 原始文字
+     * @return 任务项草稿列表（最多 50 条）
+     */
+    List<TaskItemDraft> extractTaskItems(String rawText);
+
+    /**
      * 分类结果：categoryId、置信度与可解释理由（命中关键词等）。
      */
     record ClassifyResult(Long categoryId, double confidence, String reason) {
+    }
+
+    /**
+     * 任务项草稿：标题、说明与建议截止提示。
+     */
+    record TaskItemDraft(String title, String description, String dueHint) {
     }
 }

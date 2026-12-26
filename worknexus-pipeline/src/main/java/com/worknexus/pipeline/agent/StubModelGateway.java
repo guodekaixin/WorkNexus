@@ -27,6 +27,14 @@ public class StubModelGateway implements ModelGateway {
             "escalate_to_human", "create_task_draft");
 
     private static final Pattern STEP_PATTERN = Pattern.compile("step=(\\d+)");
+    private static final Pattern SEGMENT_SPLIT_PATTERN = Pattern.compile("[\\r\\n；;]+");
+    private static final Pattern LIST_PREFIX_PATTERN =
+            Pattern.compile("^(?:[（(]\\d+[）)]|\\d+[.、)）]|[-*])\\s*");
+    private static final Pattern DATE_HINT_PATTERN = Pattern.compile("(\\d{1,2})月(\\d{1,2})日");
+    private static final Pattern RELATIVE_HINT_PATTERN =
+            Pattern.compile("今天|明天|后天|本周[一二三四五六日天]|下周[一二三四五六日天]|本月底|月底");
+    private static final int TASK_TITLE_MAX_LENGTH = 40;
+    public static final int TASK_DRAFT_MAX_ITEMS = 50;
 
     private final JdbcTemplate jdbcTemplate;
 
@@ -89,6 +97,44 @@ public class StubModelGateway implements ModelGateway {
             }
         }
         return new ClassifyResult(null, 0.0, null);
+    }
+
+    @Override
+    public List<TaskItemDraft> extractTaskItems(String rawText) {
+        if (rawText == null || rawText.isBlank()) {
+            throw new IllegalArgumentException("没有识别到可用的任务项");
+        }
+        List<TaskItemDraft> items = new ArrayList<>();
+        for (String rawSegment : SEGMENT_SPLIT_PATTERN.split(rawText)) {
+            if (items.size() >= TASK_DRAFT_MAX_ITEMS) {
+                break;
+            }
+            String segment = rawSegment.trim();
+            segment = LIST_PREFIX_PATTERN.matcher(segment).replaceFirst("").trim();
+            if (segment.isEmpty()) {
+                continue;
+            }
+            String title = segment.length() > TASK_TITLE_MAX_LENGTH
+                    ? segment.substring(0, TASK_TITLE_MAX_LENGTH)
+                    : segment;
+            items.add(new TaskItemDraft(title, segment, dueHint(segment)));
+        }
+        if (items.isEmpty()) {
+            throw new IllegalArgumentException("没有识别到可用的任务项");
+        }
+        return items;
+    }
+
+    private String dueHint(String segment) {
+        Matcher dateMatcher = DATE_HINT_PATTERN.matcher(segment);
+        if (dateMatcher.find()) {
+            return dateMatcher.group();
+        }
+        Matcher relativeMatcher = RELATIVE_HINT_PATTERN.matcher(segment);
+        if (relativeMatcher.find()) {
+            return relativeMatcher.group();
+        }
+        return null;
     }
 
     private List<String> keywords(String docType) {

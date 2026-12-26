@@ -490,3 +490,19 @@ F6 错误码：`400 40001`（参数非法）、`403 40304`（越权查看名片�
 - VALIDATE 补救重试次数沿用 checkpoint 中的 `validateRetries`，每次重试后保存最新的 `reconstructedText`、`validate` 与 `validateRetries`；重试耗尽仍不通过时转人工复核并返回该 taskId。
 
 错误码：404 `40403`（续跑/查询的任务不存在或不是 FULL_PIPELINE）、409 `40902`（任务已处于 DONE/FAILED/MANUAL_REVIEW 终态或人工复核态，不允许续跑）。
+
+
+## 18. 任务项智能拆解（R6-1）
+
+### 接口
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/api/tasks/task-books/draft-items` | 入参 `{text}`，返回 `{items:[{title, description, dueHint}]}`，不落库、不写审计 |
+
+### 规则
+
+- `text` 为空或全空白返回 400 `40001`「请输入要拆解的文字」；长度超过 2000 字符返回 400 `40001`「文字长度不能超过 2000 字」。
+- 默认桩实现（`LLM_PROVIDER=stub`）：按换行、`；`、`;` 切段，去掉行首编号与项目符号，`title` 取前 40 个字符，`description` 为该段原文，`dueHint` 取第一个「X月X日」或「今天/明天/后天/本周X/下周X/本月底/月底」提示，无则 null；最多 50 条；没有可用条目时返回 400 `40001`「没有识别到可用的任务项」。
+- 真实模型（`LLM_PROVIDER=http`）：用 `model-small` 输出 `{items:[{title,description,dueHint}]}`，请求异常、解析失败或结果为空时自动回退桩结果。
+- 前端任务书模板面板的「智能拆解」按钮调用该接口，草稿可编辑、可删除，点「应用到任务项」把草稿写回模板的 `itemsJson`（`description` 追加「（建议截止：X）」），之后照原流程创建模板与任务书。
