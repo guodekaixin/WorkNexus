@@ -156,6 +156,87 @@ public class HttpModelGateway implements ModelGateway {
         return fallbackGateway.answerWithCitations(question, contexts);
     }
 
+    @Override
+    public QueryDsl translateQuery(String question, String today) {
+        try {
+            QueryDsl dsl = translateQueryViaModel(question, today);
+            if (dsl != null && dsl.entity() != null && !dsl.entity().isBlank()) {
+                return dsl;
+            }
+        } catch (RuntimeException ex) {
+            // fall through to stub behavior
+        }
+        return fallbackGateway.translateQuery(question, today);
+    }
+
+    private QueryDsl translateQueryViaModel(String question, String today) {
+        String systemPrompt = "你是 WorkNexus 自然语言查询解析模型。把用户的中文查数问题转换为受限查询 DSL，"
+                + "只输出严格 JSON："
+                + "{\"entity\":\"\",\"metric\":\"\",\"field\":null,"
+                + "\"filters\":[{\"field\":\"\",\"op\":\"\",\"value\":\"\"}],\"groupBy\":[]}。"
+                + "entity 只能是 DOCUMENT 或 TASK；metric 只能是 COUNT 或 SUM；"
+                + "field 仅 metric=SUM 时为 amount，其余为 null；"
+                + "filters 的 field 白名单为 doc_type、status、category_id、amount、created_at、due_at、assignee_id，"
+                + "op 只能是 eq、gte、lte；groupBy 只能是 doc_type、category_id、status、assignee_id；"
+                + "今天是 " + (today == null ? "" : today) + "。";
+        Map<String, Object> parsed = chatForJson(
+                modelSmall, systemPrompt, question == null ? "" : question);
+        if (parsed == null) {
+            return null;
+        }
+        String entity = asTrimmedString(parsed.get("entity"));
+        if (entity == null || entity.isEmpty()) {
+            return null;
+        }
+        String metric = asTrimmedString(parsed.get("metric"));
+        if (metric != null && metric.isEmpty()) {
+            metric = null;
+        }
+        String field = asTrimmedString(parsed.get("field"));
+        if (field != null && field.isEmpty()) {
+            field = null;
+        }
+        List<Filter> filters = new ArrayList<>();
+        Object rawFilters = parsed.get("filters");
+        if (rawFilters instanceof List<?> filterRows) {
+            for (Object item : filterRows) {
+                Map<String, Object> row = asMap(item);
+                if (row == null) {
+                    continue;
+                }
+                String filterField = asTrimmedString(row.get("field"));
+                String filterOp = asTrimmedString(row.get("op"));
+                Object rawValue = row.get("value");
+                String filterValue = rawValue == null ? "" : String.valueOf(rawValue).trim();
+                filters.add(new Filter(
+                        filterField == null ? "" : filterField,
+                        filterOp == null ? "" : filterOp,
+                        filterValue));
+            }
+        }
+        List<String> groupBy = new ArrayList<>();
+        Object rawGroupBy = parsed.get("groupBy");
+        if (rawGroupBy instanceof List<?> groupRows) {
+            for (Object item : groupRows) {
+                if (item == null) {
+                    continue;
+                }
+                String group = String.valueOf(item).trim();
+                if (!group.isEmpty()) {
+                    groupBy.add(group);
+                }
+            }
+        }
+        return new QueryDsl(entity, metric, field, filters, groupBy);
+    }
+
+    private static String asTrimmedString(Object value) {
+        if (value == null) {
+            return null;
+        }
+        return value instanceof String text ? text.trim() : String.valueOf(value).trim();
+    }
+
     private RagAnswer answerWithCitationsViaModel(String question, List<String> contexts) {
         StringBuilder userPrompt = new StringBuilder("问题：");
         userPrompt.append(question == null ? "" : question).append("\n资料：");

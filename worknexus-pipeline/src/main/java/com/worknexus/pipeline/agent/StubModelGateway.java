@@ -2,6 +2,9 @@ package com.worknexus.pipeline.agent;
 
 import com.worknexus.domain.agent.AgentPlan;
 import com.worknexus.domain.agent.Thought;
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -139,6 +142,81 @@ public class StubModelGateway implements ModelGateway {
             cited.add(i + 1);
         }
         return new RagAnswer(answer.toString(), cited);
+    }
+
+    @Override
+    public QueryDsl translateQuery(String question, String today) {
+        if (question == null || question.isBlank()) {
+            return new QueryDsl("DOCUMENT", "COUNT", null, List.of(), List.of());
+        }
+        String text = question;
+        boolean task = text.contains("任务") || text.contains("待办");
+        if (task) {
+            List<Filter> filters = new ArrayList<>();
+            if (text.contains("未完成") || text.contains("待办")) {
+                filters.add(new Filter("status", "eq", "TODO"));
+            }
+            if (text.contains("进行中")) {
+                filters.add(new Filter("status", "eq", "DOING"));
+            }
+            if (text.contains("已完成")) {
+                filters.add(new Filter("status", "eq", "DONE"));
+            }
+            if (text.contains("阻塞")) {
+                filters.add(new Filter("status", "eq", "BLOCKED"));
+            }
+            if (text.contains("本月")) {
+                addDateRange(filters, "due_at", LocalDate.parse(today));
+            }
+            List<String> groupBy = new ArrayList<>();
+            if (text.contains("按状态") || text.contains("各状态")) {
+                groupBy.add("status");
+            }
+            if (text.contains("按人") || text.contains("各人")) {
+                groupBy.add("assignee_id");
+            }
+            return new QueryDsl("TASK", "COUNT", null, filters, groupBy);
+        }
+
+        boolean sum = text.contains("总金额") || text.contains("金额合计")
+                || text.contains("总额") || text.contains("金额");
+        String metric = sum ? "SUM" : "COUNT";
+        String field = sum ? "amount" : null;
+        List<Filter> filters = new ArrayList<>();
+        for (String docType : List.of("周报", "报销单", "合同", "发票", "验收单")) {
+            if (text.contains(docType)) {
+                filters.add(new Filter("doc_type", "eq", docType));
+                break;
+            }
+        }
+        if (text.contains("已归档") || text.contains("归档")) {
+            filters.add(new Filter("status", "eq", "ARCHIVED"));
+        }
+        if (text.contains("失败")) {
+            filters.add(new Filter("status", "eq", "FAILED"));
+        }
+        LocalDate todayDate = LocalDate.parse(today);
+        if (text.contains("本月")) {
+            addDateRange(filters, "created_at", todayDate);
+        }
+        if (text.contains("上月")) {
+            addDateRange(filters, "created_at", todayDate.minusMonths(1));
+        }
+        List<String> groupBy = new ArrayList<>();
+        if (text.contains("各类型") || text.contains("按类型") || text.contains("每种类型")) {
+            groupBy.add("doc_type");
+        }
+        if (text.contains("按分类")) {
+            groupBy.add("category_id");
+        }
+        return new QueryDsl("DOCUMENT", metric, field, filters, groupBy);
+    }
+
+    private static void addDateRange(List<Filter> filters, String field, LocalDate anyDayInMonth) {
+        YearMonth month = YearMonth.from(anyDayInMonth);
+        DateTimeFormatter formatter = DateTimeFormatter.ISO_LOCAL_DATE;
+        filters.add(new Filter(field, "gte", month.atDay(1).format(formatter)));
+        filters.add(new Filter(field, "lte", month.atEndOfMonth().format(formatter)));
     }
 
     private String dueHint(String segment) {

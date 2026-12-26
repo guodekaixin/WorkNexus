@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { get } from '../api/client'
 import { getNotifications } from '../api/notifications'
+import { nlQuery } from '../api/query'
 import { getPendingResults } from '../api/assistant'
 import { authStore } from '../stores/auth'
 
@@ -101,6 +102,39 @@ async function loadRelated() {
     relatedUnreadCount.value = 0
   } finally {
     relatedLoading.value = false
+  }
+}
+
+const nlQuestion = ref('')
+const nlBusy = ref(false)
+const nlError = ref(null)
+const nlResult = ref(null)
+
+const NL_COLUMN_LABELS = {
+  label: '分组',
+  value: '数值',
+}
+
+function nlColumnLabel(column) {
+  return NL_COLUMN_LABELS[column] || column
+}
+
+async function handleNlQuery() {
+  const question = nlQuestion.value.trim()
+  if (!question) {
+    nlError.value = '请输入要查询的问题'
+    nlResult.value = null
+    return
+  }
+  nlBusy.value = true
+  nlError.value = null
+  try {
+    nlResult.value = await nlQuery(question)
+  } catch (cause) {
+    nlError.value = (cause && cause.message) || '查询失败，请稍后重试'
+    nlResult.value = null
+  } finally {
+    nlBusy.value = false
   }
 }
 
@@ -368,6 +402,60 @@ onMounted(() => {
         >
           目前没有与你相关的新消息
         </p>
+      </template>
+    </section>
+
+    <section class="card nl-card" aria-labelledby="nl-query-title">
+      <header class="nl-head">
+        <h2 id="nl-query-title" class="section-title">一句话查数</h2>
+        <p class="nl-desc">用一句中文查询文档与任务统计，结果自动按你的数据范围过滤</p>
+      </header>
+      <div class="nl-row">
+        <input
+          id="nl-query-input"
+          v-model="nlQuestion"
+          class="nl-input"
+          type="text"
+          placeholder="例如：本月报销单总金额 / 各类型文档数量 / 未完成任务数"
+          aria-label="一句话查数输入"
+          @keydown.enter.prevent="handleNlQuery"
+        />
+        <button
+          type="button"
+          class="btn btn-primary"
+          :disabled="nlBusy"
+          @click="handleNlQuery"
+        >
+          {{ nlBusy ? '查询中...' : '查询' }}
+        </button>
+      </div>
+
+      <div v-if="nlError" class="error-banner" role="alert">{{ nlError }}</div>
+
+      <template v-if="nlResult">
+        <div v-if="nlResult.rows && nlResult.rows.length" class="table-scroll">
+          <table class="audit-table">
+            <thead>
+              <tr>
+                <th v-for="column in nlResult.columns || []" :key="column" scope="col">
+                  {{ nlColumnLabel(column) }}
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(row, index) in nlResult.rows" :key="index">
+                <td v-for="column in nlResult.columns || []" :key="column">
+                  {{ row[column] ?? '-' }}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p v-else class="nl-empty">没有查询到数据</p>
+        <details class="nl-details">
+          <summary>查看解析结果</summary>
+          <pre class="nl-dsl font-mono">{{ JSON.stringify(nlResult.dsl, null, 2) }}</pre>
+        </details>
       </template>
     </section>
 
@@ -917,6 +1005,101 @@ onMounted(() => {
 
 .quick-card:hover .quick-card-arrow {
   transform: translate(2px, -50%);
+}
+
+.nl-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+  min-width: 0;
+}
+
+.nl-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nl-desc {
+  color: var(--color-text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.nl-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.nl-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 38px;
+  padding: 8px 12px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-card);
+  color: var(--color-text);
+  transition:
+    border-color var(--transition-base),
+    box-shadow var(--transition-base);
+}
+
+.nl-input:hover {
+  border-color: var(--color-text-muted);
+}
+
+.nl-input:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+  border-color: var(--color-primary);
+}
+
+.error-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid rgba(220, 38, 38, 0.28);
+  border-radius: var(--radius-md);
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.nl-empty {
+  padding: 12px 0;
+  color: var(--color-text-muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.nl-details {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+
+.nl-details summary {
+  cursor: pointer;
+  color: var(--color-primary);
+  font-weight: 500;
+}
+
+.nl-dsl {
+  margin-top: 8px;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background);
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-x: auto;
+  white-space: pre;
 }
 
 .font-mono {

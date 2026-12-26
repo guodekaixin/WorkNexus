@@ -54,9 +54,35 @@ public interface ModelGateway {
     RagAnswer answerWithCitations(String question, List<String> contexts);
 
     /**
+     * 把一句中文查数问题翻译成受限的结构化查询 DSL。
+     *
+     * @param question 用户问题
+     * @param today    当天日期（yyyy-MM-dd）
+     * @return 查询 DSL
+     */
+    QueryDsl translateQuery(String question, String today);
+
+    /**
      * 资料问答结果：回答正文与引用的语境序号列表。
      */
     record RagAnswer(String answer, List<Integer> cited) {
+    }
+
+    /**
+     * 自然语言查询 DSL：实体、指标、字段、筛选条件与分组字段。
+     */
+    record QueryDsl(
+            String entity,
+            String metric,
+            String field,
+            List<Filter> filters,
+            List<String> groupBy) {
+    }
+
+    /**
+     * DSL 筛选条件：字段、操作符与字符串值。
+     */
+    record Filter(String field, String op, String value) {
     }
 
     /**

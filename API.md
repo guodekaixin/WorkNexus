@@ -561,3 +561,28 @@ F6 错误码：`400 40001`（参数非法）、`403 40304`（越权查看名片�
 ### 测试隔离
 
 `worknexus-api/src/test/resources/application.properties` 在测试环境关闭限流与缓存（`worknexus.gateway.rate-limit.enabled=false`、`worknexus.gateway.cache.enabled=false`），`GatewayIntegrationTest` 用 `@SpringBootTest(properties=...)` 显式开启，避免其它集成测试的多次登录触发限流或读到缓存旧值。
+
+
+## 21. 自然语言查询 DSL（R6-4）
+
+### 接口
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/api/query/nl` | 入参 `{question}`，返回 `{dsl, columns, rows, rowCount, traceId}`；未登录 401，问题为空 400 `40001`，超 500 字 400 `40001` |
+
+### DSL 结构
+
+`dsl` 为 `{entity, metric, field, filters:[{field, op, value}], groupBy:[]}`：
+- `entity`：`DOCUMENT` 或 `TASK`；
+- `metric`：`COUNT` 或 `SUM`（`SUM` 只允许 `DOCUMENT` 且 `field=amount`）；
+- `filters` 字段白名单：`doc_type`、`status`、`category_id`、`amount`、`created_at`、`due_at`、`assignee_id`；`op` 仅 `eq`/`gte`/`lte`；最多 10 条；
+- `groupBy` 白名单：`doc_type`、`category_id`、`status`、`assignee_id`（DOCUMENT 不支持 `status`/`assignee_id`，TASK 不支持 `doc_type`/`category_id`）。
+
+### 翻译与执行
+
+- 翻译：`ModelGateway.translateQuery(question, today)`。桩按关键词规则：含「任务/待办」走 `TASK`；`DOCUMENT` 含「总金额/金额合计/总额/金额」走 `SUM amount`；含「周报/报销单/合同/发票/验收单」加 `doc_type eq`，含「已归档/归档」「失败」加状态；`TASK` 含「未完成/待办」「进行中」「已完成」「阻塞」加 `status eq`；含「本月/上月」按当天所在月加日期范围（文档用 `created_at`，任务用 `due_at`）；含「各类型/按类型/按分类/按状态/按人」设置 `groupBy`。真实模型用 `model-small` 输出 JSON DSL，异常或空实体回退桩结果；结果仍必须通过服务端校验。
+- 执行：`QueryNlService` 校验 DSL 后拼参数化 SQL（所有筛选值用 `?` 绑定），强制附加数据范围：`DOCUMENT` 非顶级只能看 `biz_dept_id` 在本人部门子树内、或 `file_asset.uploader_id` 为本人、或存在 `document_acl` 中未过期 ACTIVE 授权；`TASK` 非顶级只能统计 `assignee_id` 为本人。金额取 `data_record.payload` 的 `$.amount`（`is_latest=1` 且存在该键）。
+- 返回：`columns` 固定 `["label","value"]`；不分组时单行 `label="合计"`；分组时按 `value DESC, label ASC` 排序，空标签文档显示「未分类」、任务显示「未分配」。
+- 审计：每次成功查询写 `NL_QUERY_RUN`（`target_type=NL_QUERY`、`target_id` 与 `operator_id` 为查询人、`data_scope=SELF`、`purpose` 为问题前 120 字）。
+- 前端：总览页「一句话查数」卡片调用该接口，展示分组/数值表格与可展开的解析结果。
