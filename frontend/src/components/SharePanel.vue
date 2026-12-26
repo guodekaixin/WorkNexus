@@ -10,6 +10,7 @@ import {
   shareDocument,
   viewDocument,
 } from '../api/documents'
+import { authStore } from '../stores/auth'
 
 const shareDocId = ref('')
 const shareTargetUserId = ref('')
@@ -89,14 +90,14 @@ async function handleShare() {
   if (documentId === null || targetUserId === null || grantedBy === null) {
     shareError.value = {
       code: 'VALIDATION',
-      message: 'documentId、targetUserId、grantedBy 必须为正整数',
+      message: '文档编号、目标用户编号、授权人用户编号必须为正整数',
     }
     return
   }
   if (expiresAt && !EXPIRES_PATTERN.test(expiresAt)) {
     shareError.value = {
       code: 'VALIDATION',
-      message: 'expiresAt 格式必须为 yyyy-MM-dd HH:mm:ss',
+      message: '到期时间格式必须为 yyyy-MM-dd HH:mm:ss',
     }
     return
   }
@@ -121,7 +122,7 @@ async function handleView() {
   const documentId = parsePositiveInt(viewDocId.value)
   const userId = parsePositiveInt(viewUserId.value)
   if (documentId === null || userId === null) {
-    viewError.value = { code: 'VALIDATION', message: 'documentId 与 userId 必须为正整数' }
+    viewError.value = { code: 'VALIDATION', message: '文档编号与用户编号必须为正整数' }
     return
   }
   viewBusy.value = true
@@ -158,14 +159,14 @@ async function handleDistribute() {
   if (documentId === null || sourceOwnerId === null) {
     distError.value = {
       code: 'VALIDATION',
-      message: 'documentId 与 sourceOwnerId 必须为正整数',
+      message: '文档编号与下发人用户编号必须为正整数',
     }
     return
   }
   if (!targetUserIds) {
     distError.value = {
       code: 'VALIDATION',
-      message: 'targetUserIds 必须为逗号分隔的正整数列表',
+      message: '接收人编号必须为逗号分隔的正整数列表',
     }
     return
   }
@@ -187,7 +188,7 @@ async function loadMine() {
   mineError.value = null
   const userId = parsePositiveInt(mineUserId.value)
   if (userId === null) {
-    mineError.value = { code: 'VALIDATION', message: '请填写有效的 userId' }
+    mineError.value = { code: 'VALIDATION', message: '请填写有效的用户编号' }
     mineItems.value = []
     return
   }
@@ -208,7 +209,7 @@ async function handleAction(kind, item) {
   actionResult.value = null
   const actionUser = parsePositiveInt(actionUserId.value)
   if (actionUser === null) {
-    actionError.value = { code: 'VALIDATION', message: '请填写操作人 userId（接收/拒绝为接收人，撤回为下发人）' }
+    actionError.value = { code: 'VALIDATION', message: '请填写操作人用户编号（接收/拒绝为接收人，撤回为下发人）' }
     return
   }
   actionBusy.value = true
@@ -232,7 +233,14 @@ async function handleAction(kind, item) {
 }
 
 onMounted(() => {
-  shareGrantedBy.value = '101'
+  const currentUserId = authStore.user && authStore.user.userId
+  if (currentUserId === undefined || currentUserId === null || currentUserId === '') return
+  const value = String(currentUserId)
+  if (!shareGrantedBy.value) shareGrantedBy.value = value
+  if (!viewUserId.value) viewUserId.value = value
+  if (!distSourceOwnerId.value) distSourceOwnerId.value = value
+  if (!mineUserId.value) mineUserId.value = value
+  if (!actionUserId.value) actionUserId.value = value
 })
 </script>
 
@@ -240,35 +248,35 @@ onMounted(() => {
   <section class="share-panel">
     <div class="two-col">
       <section class="card panel" aria-labelledby="share-title">
-        <h2 id="share-title" class="panel-title">文档分享（READ_ONLY ACL）</h2>
-        <p class="panel-desc">POST /api/documents/{id}/share：给指定个人授予只读权限并写 SHARE_GRANT 审计。</p>
+        <h2 id="share-title" class="panel-title">文档分享</h2>
+        <p class="panel-desc">给指定同事授予只读权限，到期后自动失效，并写入审计记录。</p>
 
         <div v-if="shareError" class="error-banner" role="alert">
           <span v-if="shareError.code" class="error-code font-mono">{{ shareError.code }}</span>
           <span>{{ shareError.message }}</span>
         </div>
         <div v-if="shareResult" class="success-banner" role="status">
-          分享成功：aclId=<span class="font-mono">{{ shareResult.aclId }}</span>
+          分享成功：授权编号=<span class="font-mono">{{ shareResult.aclId }}</span>
         </div>
 
         <form class="stack-form" @submit.prevent="handleShare">
           <div class="field-row">
             <div class="field">
-              <label class="field-label" for="share-doc">documentId</label>
+              <label class="field-label" for="share-doc">文档编号</label>
               <input id="share-doc" v-model="shareDocId" class="field-input" type="number" min="1" required placeholder="例如 3128" />
             </div>
             <div class="field">
-              <label class="field-label" for="share-target">targetUserId</label>
+              <label class="field-label" for="share-target">目标用户编号</label>
               <input id="share-target" v-model="shareTargetUserId" class="field-input" type="number" min="1" required placeholder="例如 103" />
             </div>
           </div>
           <div class="field-row">
             <div class="field">
-              <label class="field-label" for="share-granted">grantedBy</label>
+              <label class="field-label" for="share-granted">授权人用户编号</label>
               <input id="share-granted" v-model="shareGrantedBy" class="field-input" type="number" min="1" required />
             </div>
             <div class="field">
-              <label class="field-label" for="share-expires">expiresAt（可空）</label>
+              <label class="field-label" for="share-expires">到期时间（可留空）</label>
               <input id="share-expires" v-model="shareExpiresAt" class="field-input" type="text" placeholder="yyyy-MM-dd HH:mm:ss" />
             </div>
           </div>
@@ -282,7 +290,7 @@ onMounted(() => {
         <div class="divider"></div>
 
         <h3 class="sub-title">只读查看</h3>
-        <p class="panel-desc">GET /api/documents/{id}/view：校验未过期 ACTIVE ACL，否则返回 40302。</p>
+        <p class="panel-desc">查看某位同事当前是否仍可查看这份文档。</p>
 
         <div v-if="viewError" class="error-banner" role="alert">
           <span v-if="viewError.code" class="error-code font-mono">{{ viewError.code }}</span>
@@ -290,25 +298,25 @@ onMounted(() => {
         </div>
         <div v-if="viewResult" class="view-result" role="status">
           <dl class="meta-grid">
-            <div class="meta-item"><dt>id</dt><dd class="font-mono">{{ viewResult.id }}</dd></div>
-            <div class="meta-item"><dt>title</dt><dd>{{ viewResult.title }}</dd></div>
-            <div class="meta-item"><dt>docType</dt><dd class="font-mono">{{ viewResult.docType ?? '—' }}</dd></div>
-            <div class="meta-item"><dt>status</dt><dd class="font-mono">{{ viewResult.status }}</dd></div>
-            <div class="meta-item"><dt>categoryId</dt><dd class="font-mono">{{ viewResult.categoryId ?? 'null' }}</dd></div>
-            <div class="meta-item"><dt>dataRecordId</dt><dd class="font-mono">{{ viewResult.dataRecordId ?? 'null' }}</dd></div>
-            <div class="meta-item"><dt>confidence</dt><dd class="font-mono">{{ viewResult.confidence ?? 'null' }}</dd></div>
-            <div class="meta-item meta-item--wide"><dt>payload</dt><dd class="font-mono payload-text">{{ viewResult.payload ?? '—' }}</dd></div>
+            <div class="meta-item"><dt>文档编号</dt><dd class="font-mono">{{ viewResult.id }}</dd></div>
+            <div class="meta-item"><dt>标题</dt><dd>{{ viewResult.title }}</dd></div>
+            <div class="meta-item"><dt>文档类型</dt><dd class="font-mono">{{ viewResult.docType ?? '—' }}</dd></div>
+            <div class="meta-item"><dt>状态</dt><dd class="font-mono">{{ viewResult.status }}</dd></div>
+            <div class="meta-item"><dt>分类编号</dt><dd class="font-mono">{{ viewResult.categoryId ?? '—' }}</dd></div>
+            <div class="meta-item"><dt>数据记录编号</dt><dd class="font-mono">{{ viewResult.dataRecordId ?? '—' }}</dd></div>
+            <div class="meta-item"><dt>置信度</dt><dd class="font-mono">{{ viewResult.confidence ?? '—' }}</dd></div>
+            <div class="meta-item meta-item--wide"><dt>内容</dt><dd class="font-mono payload-text">{{ viewResult.payload ?? '—' }}</dd></div>
           </dl>
         </div>
 
         <form class="stack-form" @submit.prevent="handleView">
           <div class="field-row">
             <div class="field">
-              <label class="field-label" for="view-doc">documentId</label>
+              <label class="field-label" for="view-doc">文档编号</label>
               <input id="view-doc" v-model="viewDocId" class="field-input" type="number" min="1" required />
             </div>
             <div class="field">
-              <label class="field-label" for="view-user">userId</label>
+              <label class="field-label" for="view-user">用户编号</label>
               <input id="view-user" v-model="viewUserId" class="field-input" type="number" min="1" required />
             </div>
           </div>
@@ -322,36 +330,34 @@ onMounted(() => {
 
       <section class="card panel" aria-labelledby="dist-title">
         <h2 id="dist-title" class="panel-title">文档下发</h2>
-        <p class="panel-desc">
-          POST /api/documents/{id}/distribute：按组织树与角色树校验方向（禁止下级向上级，40303），生成 PENDING 下发记录。
-        </p>
+        <p class="panel-desc">按组织方向下发给同事；下级不能向上级下发，生成的下发记录需对方接收。</p>
 
         <div v-if="distError" class="error-banner" role="alert">
           <span v-if="distError.code" class="error-code font-mono">{{ distError.code }}</span>
           <span>{{ distError.message }}</span>
         </div>
         <div v-if="distResult" class="success-banner" role="status">
-          下发已创建：ids=<span class="font-mono">{{ (distResult.ids || []).join(', ') || '[]' }}</span>
+          下发已创建：下发编号=<span class="font-mono">{{ (distResult.ids || []).join(', ') || '[]' }}</span>
         </div>
 
         <form class="stack-form" @submit.prevent="handleDistribute">
           <div class="field-row">
             <div class="field">
-              <label class="field-label" for="dist-doc">documentId</label>
+              <label class="field-label" for="dist-doc">文档编号</label>
               <input id="dist-doc" v-model="distDocId" class="field-input" type="number" min="1" required />
             </div>
             <div class="field">
-              <label class="field-label" for="dist-owner">sourceOwnerId（下发人）</label>
+              <label class="field-label" for="dist-owner">下发人用户编号</label>
               <input id="dist-owner" v-model="distSourceOwnerId" class="field-input" type="number" min="1" required placeholder="boss=101" />
             </div>
           </div>
           <div class="field">
-            <label class="field-label" for="dist-targets">targetUserIds（逗号分隔）</label>
+            <label class="field-label" for="dist-targets">接收人编号（逗号分隔）</label>
             <input id="dist-targets" v-model="distTargetIds" class="field-input" type="text" required placeholder="下级=103" />
           </div>
           <label class="checkbox-label">
             <input v-model="distWithCopy" type="checkbox" />
-            同时复制副本文档（withCopy）
+            同时复制副本文档
           </label>
           <div class="form-actions">
             <button type="submit" class="btn btn-primary" :disabled="distBusy">
@@ -362,18 +368,18 @@ onMounted(() => {
 
         <div class="divider"></div>
 
-        <h3 class="sub-title">ACL 到期回收</h3>
-        <p class="panel-desc">POST /api/documents/acl/expire：把已过期 ACTIVE 授权批量置 EXPIRED 并逐条写 ACL_EXPIRE 审计。</p>
+        <h3 class="sub-title">授权到期回收</h3>
+        <p class="panel-desc">把已过期的只读授权批量标记为失效，并逐条写入审计记录。</p>
         <div v-if="expireError" class="error-banner" role="alert">
           <span v-if="expireError.code" class="error-code font-mono">{{ expireError.code }}</span>
           <span>{{ expireError.message }}</span>
         </div>
         <div v-if="expireResult" class="success-banner" role="status">
-          已回收过期授权：expiredCount=<span class="font-mono">{{ expireResult.expiredCount }}</span>
+          已回收过期授权：回收数量=<span class="font-mono">{{ expireResult.expiredCount }}</span>
         </div>
         <div class="form-actions">
           <button type="button" class="btn" :disabled="expireBusy" @click="handleExpire">
-            {{ expireBusy ? '执行中...' : '触发 ACL 到期回收' }}
+            {{ expireBusy ? '执行中...' : '执行到期回收' }}
           </button>
         </div>
       </section>
@@ -381,9 +387,7 @@ onMounted(() => {
 
     <section class="card panel" aria-labelledby="mine-title">
       <h2 id="mine-title" class="panel-title">我的下发</h2>
-      <p class="panel-desc">
-        GET /api/distributions/mine：box 留空查我收到的，填 sent 查我发出的；接收/拒绝需接收人 userId，撤回需下发人 userId。
-      </p>
+      <p class="panel-desc">查询我收到或我发出的下发记录，并在这里接收、拒绝或撤回。</p>
 
       <div v-if="mineError" class="error-banner" role="alert">
         <span v-if="mineError.code" class="error-code font-mono">{{ mineError.code }}</span>
@@ -397,39 +401,40 @@ onMounted(() => {
 
       <form class="query-bar" @submit.prevent="loadMine">
         <div class="field">
-          <label class="field-label" for="mine-user">userId</label>
+          <label class="field-label" for="mine-user">用户编号</label>
           <input id="mine-user" v-model="mineUserId" class="field-input field-input--compact" type="number" min="1" required placeholder="如 103" />
         </div>
         <div class="field">
-          <label class="field-label" for="mine-box">box</label>
+          <label class="field-label" for="mine-box">查询范围</label>
           <select id="mine-box" v-model="mineBox" class="field-input field-input--compact">
             <option value="">收到（默认）</option>
             <option value="sent">发出（sent）</option>
           </select>
         </div>
         <div class="field">
-          <label class="field-label" for="action-user">操作人 userId</label>
+          <label class="field-label" for="action-user">操作人用户编号</label>
           <input id="action-user" v-model="actionUserId" class="field-input field-input--compact" type="number" min="1" placeholder="接收人/下发人" />
         </div>
         <button type="submit" class="btn" :disabled="mineLoading">
           {{ mineLoading ? '查询中...' : '查询列表' }}
         </button>
       </form>
+      <p class="form-hint">查询范围留空查我收到的，sent 查我发出的。</p>
 
-      <p v-if="!mineLoading && !mineItems.length" class="empty-hint">暂无下发记录，填写 userId 后点击查询。</p>
+      <p v-if="!mineLoading && !mineItems.length" class="empty-hint">暂无下发记录，填写用户编号后点击查询。</p>
       <div v-else class="table-scroll">
         <table class="dense-table">
           <thead>
             <tr>
-              <th scope="col">id</th>
-              <th scope="col">documentId</th>
-              <th scope="col">sourceOwnerId</th>
-              <th scope="col">targetUserId</th>
-              <th scope="col">direction</th>
-              <th scope="col">withCopy</th>
-              <th scope="col">copyDocumentId</th>
-              <th scope="col">aclId</th>
-              <th scope="col">status</th>
+              <th scope="col">编号</th>
+              <th scope="col">文档编号</th>
+              <th scope="col">下发人编号</th>
+              <th scope="col">接收人编号</th>
+              <th scope="col">下发方向</th>
+              <th scope="col">是否复制副本</th>
+              <th scope="col">副本文档编号</th>
+              <th scope="col">授权编号</th>
+              <th scope="col">状态</th>
               <th scope="col">操作</th>
             </tr>
           </thead>
@@ -440,7 +445,7 @@ onMounted(() => {
               <td class="font-mono">{{ item.sourceOwnerId }}</td>
               <td class="font-mono">{{ item.targetUserId }}</td>
               <td class="font-mono">{{ item.direction }}</td>
-              <td class="font-mono">{{ item.withCopy ? 'true' : 'false' }}</td>
+              <td class="font-mono">{{ item.withCopy ? '是' : '否' }}</td>
               <td class="font-mono">{{ item.copyDocumentId ?? '—' }}</td>
               <td class="font-mono">{{ item.aclId ?? '—' }}</td>
               <td><span class="status-badge">{{ item.status }}</span></td>

@@ -64,9 +64,9 @@ async function handleSubmit() {
   let payload
   let rule
   try {
-    payload = validateJson(humanPayload.value, 'humanPayload')
-    if (payload === null) throw new Error('humanPayload 不能为空')
-    rule = validateJson(ruleExpr.value, 'ruleExpr')
+    payload = validateJson(humanPayload.value, '改判结果')
+    if (payload === null) throw new Error('改判结果不能为空')
+    rule = validateJson(ruleExpr.value, '匹配规则')
   } catch (cause) {
     actionError.value = { code: 'VALIDATION', message: cause.message }
     return
@@ -139,8 +139,7 @@ onMounted(loadList)
     </div>
 
     <div v-if="actionResult" class="success-banner" role="status">
-      处理成功：status={{ actionResult.status }}，
-      evalDatasetId={{ actionResult.evalDatasetId ?? 'null' }}
+      处理成功：状态={{ actionResult.status }}，评测集编号={{ actionResult.evalDatasetId ?? '—' }}
     </div>
 
     <section class="card panel" aria-labelledby="review-list-title">
@@ -150,11 +149,11 @@ onMounted(loadList)
         <table class="dense-table">
           <thead>
             <tr>
-              <th scope="col">ID</th>
-              <th scope="col">documentId</th>
-              <th scope="col">dataRecordId</th>
-              <th scope="col">reason</th>
-              <th scope="col">status</th>
+              <th scope="col">编号</th>
+              <th scope="col">文档编号</th>
+              <th scope="col">数据记录编号</th>
+              <th scope="col">复核原因</th>
+              <th scope="col">状态</th>
               <th scope="col">操作</th>
             </tr>
           </thead>
@@ -188,14 +187,14 @@ onMounted(loadList)
 
     <section class="card panel" aria-labelledby="review-action-title">
       <h2 id="review-action-title" class="panel-title">复核处理</h2>
-      <p v-if="!selectedId" class="empty-hint">请从上方 PENDING 列表中选择一条复核单。</p>
+      <p v-if="!selectedId" class="empty-hint">请从上方待复核列表中选择一条复核单。</p>
 
       <template v-else>
         <p class="panel-desc">
           当前复核单 <span class="font-mono">#{{ selectedId }}</span>
           <template v-if="selectedItem()">
-            · dataRecordId=<span class="font-mono">{{ selectedItem().dataRecordId ?? '—' }}</span>
-            · reason=<span class="font-mono">{{ selectedItem().reason }}</span>
+            · 数据记录编号=<span class="font-mono">{{ selectedItem().dataRecordId ?? '—' }}</span>
+            · 复核原因=<span class="font-mono">{{ selectedItem().reason }}</span>
           </template>
         </p>
 
@@ -203,7 +202,7 @@ onMounted(loadList)
           <form class="stack-form" @submit.prevent="handleSubmit">
             <h3 class="sub-title">人工改判</h3>
             <div class="field">
-              <label class="field-label" for="human-payload">humanPayload（JSON 对象）</label>
+              <label class="field-label" for="human-payload">改判结果（JSON 对象）</label>
               <textarea
                 id="human-payload"
                 v-model="humanPayload"
@@ -214,7 +213,7 @@ onMounted(loadList)
             </div>
             <div class="field-row">
               <div class="field">
-                <label class="field-label" for="corrected-category">correctedCategoryId（可空）</label>
+                <label class="field-label" for="corrected-category">改判分类编号（可留空）</label>
                 <input
                   id="corrected-category"
                   v-model="correctedCategoryId"
@@ -225,7 +224,7 @@ onMounted(loadList)
                 />
               </div>
               <div class="field">
-                <label class="field-label" for="rule-expr">ruleExpr（JSON 对象，可空）</label>
+                <label class="field-label" for="rule-expr">匹配规则（JSON 对象，可留空）</label>
                 <input
                   id="rule-expr"
                   v-model="ruleExpr"
@@ -245,7 +244,7 @@ onMounted(loadList)
           <div class="stack-form approve-panel">
             <h3 class="sub-title">采纳 Agent 建议</h3>
             <p class="panel-desc">
-              将复核单状态置为 APPROVED，不写入评测集。适用于确认 Agent 分类或校验结果正确的场景。
+              将该复核单标记为已采纳，不写入评测集。适用于确认 Agent 分类或校验结果正确的场景。
             </p>
             <div class="form-actions">
               <button type="button" class="btn" :disabled="actionBusy" @click="handleApprove">

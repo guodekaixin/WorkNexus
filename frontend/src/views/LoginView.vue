@@ -123,7 +123,23 @@ async function handleDemo() {
 
 <template>
   <main class="login-page">
-    <section class="login-card card" aria-labelledby="login-title">
+    <div class="login-aura" aria-hidden="true"></div>
+
+    <div class="login-shell">
+      <aside class="login-showcase" aria-label="平台介绍">
+        <div class="showcase-brand">
+          <span class="showcase-mark" aria-hidden="true">W</span>
+          <span class="showcase-name">WorkNexus</span>
+        </div>
+        <p class="showcase-claim">让每一位员工都有一个懂业务的智能伙伴</p>
+        <ul class="showcase-points">
+          <li>企业内部动态社区</li>
+          <li>智能体助手</li>
+          <li>文档与任务协同</li>
+        </ul>
+      </aside>
+
+      <section class="login-card card" aria-labelledby="login-title">
       <header class="login-brand">
         <span class="brand-mark" aria-hidden="true">W</span>
         <div class="login-heading">
@@ -202,7 +218,7 @@ async function handleDemo() {
           {{
             setupMode
               ? '创建后系统将以此为顶级账户完成初始化，并自动登录。'
-              : '账号口令登录依赖后端开启鉴权（AUTH_ENABLED=true）。'
+              : '请输入账号与口令登录。'
           }}
         </p>
 
@@ -237,33 +253,169 @@ async function handleDemo() {
           系统已初始化，需账号登录
         </p>
         <p v-else class="demo-note">
-          演示模式为未鉴权的本地预览，用于后端 AUTH_ENABLED=false 时查看控制台。
+          演示模式用于未开启登录校验时的本地预览，仅查看界面与数据。
         </p>
       </template>
 
       <p v-if="setupMode" class="mode-switch">
         <router-link to="/welcome">查看系统功能介绍</router-link>
       </p>
-    </section>
+      </section>
+    </div>
+
+    <footer class="login-footer">WorkNexus · 企业智能协同平台</footer>
   </main>
 </template>
 
 <style scoped>
 .login-page {
+  position: relative;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 20px;
   min-height: 100vh;
   padding: 24px 16px;
+  overflow-x: hidden;
   background:
-    radial-gradient(circle at top left, rgba(59, 130, 246, 0.1), transparent 45%),
-    var(--color-background);
+    radial-gradient(circle at 12% 8%, rgba(59, 130, 246, 0.16), transparent 42%),
+    radial-gradient(circle at 88% 4%, rgba(30, 64, 175, 0.14), transparent 38%),
+    radial-gradient(circle at 50% 100%, rgba(59, 130, 246, 0.1), transparent 45%),
+    linear-gradient(180deg, #f8fafc 0%, #eef4ff 100%);
+}
+
+.login-aura {
+  position: absolute;
+  top: -220px;
+  left: 50%;
+  width: 880px;
+  height: 520px;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(59, 130, 246, 0.22), transparent);
+  filter: blur(24px);
+  pointer-events: none;
+  animation: login-aura-float 9s ease-in-out infinite;
+}
+
+@keyframes login-fade-up {
+  from {
+    opacity: 0;
+    translate: 0 18px;
+  }
+
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes login-aura-float {
+  0%,
+  100% {
+    transform: translateX(-50%) translateY(0);
+  }
+
+  50% {
+    transform: translateX(-50%) translateY(-14px);
+  }
+}
+
+.login-shell {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 420px;
+  min-width: 0;
+}
+
+.login-showcase {
+  display: none;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+  animation: login-fade-up 0.45s ease both;
+}
+
+.showcase-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.showcase-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-md);
+  background: linear-gradient(135deg, var(--color-primary), var(--color-accent));
+  color: #ffffff;
+  font-size: 22px;
+  font-weight: 700;
+  box-shadow: 0 6px 18px rgba(30, 64, 175, 0.28);
+}
+
+.showcase-name {
+  color: var(--color-text);
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+.showcase-claim {
+  max-width: 380px;
+  color: var(--color-text);
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.45;
+}
+
+.showcase-points {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.showcase-points li {
+  position: relative;
+  padding-left: 22px;
+  color: var(--color-text-secondary);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.showcase-points li::before {
+  content: '';
+  position: absolute;
+  top: 0.55em;
+  left: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--color-primary), var(--color-accent));
+  box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.14);
 }
 
 .login-card {
   width: 100%;
   max-width: 420px;
+  min-width: 0;
   padding: 32px;
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  border-radius: var(--radius-xl);
+  background: rgba(255, 255, 255, 0.78);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.05),
+    0 18px 48px rgba(15, 23, 42, 0.1);
+  backdrop-filter: blur(16px);
+  animation: login-fade-up 0.45s ease 80ms both;
 }
 
 .login-brand {
@@ -281,10 +433,11 @@ async function handleDemo() {
   width: 42px;
   height: 42px;
   border-radius: var(--radius-md);
-  background: var(--color-primary);
+  background: linear-gradient(135deg, var(--color-primary), var(--color-accent));
   color: #ffffff;
   font-size: 20px;
   font-weight: 700;
+  box-shadow: 0 6px 18px rgba(30, 64, 175, 0.28);
 }
 
 .login-heading {
@@ -409,22 +562,27 @@ async function handleDemo() {
   transition:
     background-color var(--transition-base),
     border-color var(--transition-base),
-    color var(--transition-base);
+    color var(--transition-base),
+    transform var(--transition-base),
+    box-shadow var(--transition-base);
 }
 
 .login-button {
   border: 1px solid var(--color-primary);
-  background: var(--color-primary);
+  background: linear-gradient(135deg, var(--color-primary), var(--color-accent));
   color: #ffffff;
+  box-shadow: 0 10px 24px rgba(30, 64, 175, 0.24);
 }
 
 .login-button:hover:not(:disabled) {
-  background: var(--color-primary-hover);
+  transform: translateY(-1px);
   border-color: var(--color-primary-hover);
+  box-shadow: 0 14px 28px rgba(30, 64, 175, 0.3);
 }
 
 .login-button:active:not(:disabled) {
-  background: var(--color-primary-active);
+  transform: translateY(0);
+  filter: brightness(0.96);
 }
 
 .demo-button {
@@ -500,9 +658,45 @@ async function handleDemo() {
   font-family: var(--font-mono);
 }
 
+.login-footer {
+  position: relative;
+  z-index: 1;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+@media (min-width: 900px) {
+  .login-shell {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 420px;
+    align-items: center;
+    gap: 48px;
+    max-width: 960px;
+  }
+
+  .login-showcase {
+    display: flex;
+  }
+}
+
 @media (max-width: 479px) {
   .login-card {
     padding: 24px 20px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login-aura,
+  .login-showcase,
+  .login-card {
+    animation: none;
+    transition: none;
+  }
+
+  .login-button,
+  .demo-button {
+    transition: none;
   }
 }
 </style>

@@ -10,13 +10,13 @@ const runError = ref(null)
 const runResult = ref(null)
 
 const metricDefs = [
-  { key: 'fidelity', label: '保真度', desc: '重构后字段与原始数据的一致程度，低于最新基线超过容差 0.02 触发 409 回归阻断。' },
+  { key: 'fidelity', label: '保真度', desc: '重构后字段与原始数据的一致程度，低于最新基线超过容差 0.02 会被判定回归并拒绝本次跑批。' },
   { key: 'classifyAccuracy', label: '分类准确率', desc: '在评测集上分类结果与标注类目一致的比例。' },
   { key: 'reviewRate', label: '复核率', desc: '需要人工复核的样本占比。' },
   { key: 'agentClosureRate', label: 'Agent 闭环率', desc: 'Agent 介入后无需人工再次处理即闭环的比例。' },
   { key: 'costPerDoc', label: '单文档成本', desc: '本批次平均每个文档的模型调用成本。' },
   { key: 'p95Ms', label: 'P95 耗时', desc: '单文档处理耗时的 95 分位（毫秒）。' },
-  { key: 'baselineRunId', label: '基线批次', desc: '本次对比的基线 eval_run id；首个批次为 null。' },
+  { key: 'baselineRunId', label: '基线批次', desc: '本次对比的基线批次；首个批次没有基线。' },
 ]
 
 function describeError(cause) {
@@ -36,11 +36,11 @@ async function handleRun() {
   const version = promptVersion.value.trim()
   const modelName = model.value.trim()
   if (!version) {
-    runError.value = validationError('promptVersion 不能为空')
+    runError.value = validationError('提示词版本不能为空')
     return
   }
   if (!modelName) {
-    runError.value = validationError('model 不能为空')
+    runError.value = validationError('评测模型不能为空')
     return
   }
   runBusy.value = true
@@ -63,10 +63,7 @@ async function handleRun() {
     <div class="two-col">
       <section class="card panel" aria-labelledby="eval-run-title">
         <h2 id="eval-run-title" class="panel-title">评测跑批</h2>
-        <p class="panel-desc">
-          POST /api/eval/runs：从 eval_dataset 取样本跑批并写入 eval_run；样本数为 0 返回 400，保真度回归超容差返回
-          409。
-        </p>
+        <p class="panel-desc">从评测集取样本跑一批评测并记录各项指标；样本数为 0 或指标回归会被系统拒绝。</p>
 
         <div v-if="runError" class="error-banner" role="alert">
           <span v-if="runError.code" class="error-code font-mono">{{ runError.code }}</span>
@@ -76,7 +73,7 @@ async function handleRun() {
         <form class="stack-form" @submit.prevent="handleRun">
           <div class="field-row">
             <div class="field">
-              <label class="field-label" for="eval-version">promptVersion</label>
+              <label class="field-label" for="eval-version">提示词版本</label>
               <input
                 id="eval-version"
                 v-model="promptVersion"
@@ -87,7 +84,7 @@ async function handleRun() {
               />
             </div>
             <div class="field">
-              <label class="field-label" for="eval-model">model</label>
+              <label class="field-label" for="eval-model">评测模型</label>
               <input
                 id="eval-model"
                 v-model="model"
@@ -100,7 +97,7 @@ async function handleRun() {
           </div>
           <label class="checkbox-label">
             <input v-model="holdoutOnly" type="checkbox" />
-            仅使用 holdout 样本（holdoutOnly）
+            仅使用 holdout 样本
           </label>
           <div class="form-actions">
             <button type="submit" class="btn btn-primary" :disabled="runBusy">
@@ -112,48 +109,48 @@ async function handleRun() {
         <div v-if="runResult" class="result-box" role="status">
           <dl class="meta-grid">
             <div class="meta-item">
-              <dt>id</dt>
+              <dt>批次编号</dt>
               <dd class="font-mono">{{ runResult.id }}</dd>
             </div>
             <div class="meta-item">
-              <dt>promptVersion</dt>
+              <dt>提示词版本</dt>
               <dd class="font-mono">{{ runResult.promptVersion }}</dd>
             </div>
             <div class="meta-item">
-              <dt>model</dt>
+              <dt>评测模型</dt>
               <dd class="font-mono">{{ runResult.model }}</dd>
             </div>
             <div class="meta-item">
-              <dt>datasetSize</dt>
+              <dt>样本数</dt>
               <dd class="font-mono">{{ runResult.datasetSize }}</dd>
             </div>
             <div class="meta-item">
-              <dt>fidelity</dt>
+              <dt>保真度</dt>
               <dd class="font-mono">{{ runResult.fidelity }}</dd>
             </div>
             <div class="meta-item">
-              <dt>classifyAccuracy</dt>
+              <dt>分类准确率</dt>
               <dd class="font-mono">{{ runResult.classifyAccuracy }}</dd>
             </div>
             <div class="meta-item">
-              <dt>reviewRate</dt>
+              <dt>复核率</dt>
               <dd class="font-mono">{{ runResult.reviewRate }}</dd>
             </div>
             <div class="meta-item">
-              <dt>agentClosureRate</dt>
+              <dt>Agent 闭环率</dt>
               <dd class="font-mono">{{ runResult.agentClosureRate }}</dd>
             </div>
             <div class="meta-item">
-              <dt>costPerDoc</dt>
+              <dt>单文档成本</dt>
               <dd class="font-mono">{{ runResult.costPerDoc }}</dd>
             </div>
             <div class="meta-item">
-              <dt>p95Ms</dt>
+              <dt>P95 耗时</dt>
               <dd class="font-mono">{{ runResult.p95Ms }}</dd>
             </div>
             <div class="meta-item">
-              <dt>baselineRunId</dt>
-              <dd class="font-mono">{{ runResult.baselineRunId ?? 'null' }}</dd>
+              <dt>基线批次</dt>
+              <dd class="font-mono">{{ runResult.baselineRunId ?? '—' }}</dd>
             </div>
           </dl>
         </div>
@@ -161,10 +158,9 @@ async function handleRun() {
 
       <section class="card panel" aria-labelledby="eval-metrics-title">
         <h2 id="eval-metrics-title" class="panel-title">评测指标释义</h2>
-        <p class="panel-desc">EvalRun 返回字段含义与失败码说明。</p>
+        <p class="panel-desc">各项评测指标的含义与跑批被拒绝的常见原因说明。</p>
         <ul class="metric-list">
           <li v-for="item in metricDefs" :key="item.key" class="metric-item">
-            <span class="metric-key font-mono">{{ item.key }}</span>
             <span class="metric-label">{{ item.label }}</span>
             <span class="metric-desc">{{ item.desc }}</span>
           </li>
@@ -172,12 +168,12 @@ async function handleRun() {
         <div class="divider"></div>
         <ul class="metric-list">
           <li class="metric-item">
-            <span class="metric-key font-mono">400</span>
-            <span class="metric-desc">eval_dataset 样本数为 0，无法跑批。</span>
+            <span class="metric-label">样本数为 0</span>
+            <span class="metric-desc">评测集里没有可用样本，无法跑批。</span>
           </li>
           <li class="metric-item">
-            <span class="metric-key font-mono">409</span>
-            <span class="metric-desc">回归阻断：本次保真度低于最新基线超过容差 0.02，批次回滚。</span>
+            <span class="metric-label">指标回归</span>
+            <span class="metric-desc">本次保真度低于最新基线超过容差 0.02，本次跑批会被拒绝。</span>
           </li>
         </ul>
       </section>

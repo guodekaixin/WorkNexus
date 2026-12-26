@@ -215,6 +215,57 @@ onMounted(async () => {
   background: radial-gradient(closest-side, rgba(59, 130, 246, 0.22), transparent);
   filter: blur(24px);
   pointer-events: none;
+  animation: aura-float 9s ease-in-out infinite;
+}
+
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    translate: 0 18px;
+  }
+
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes aura-float {
+  0%,
+  100% {
+    transform: translateX(-50%) translateY(0);
+  }
+
+  50% {
+    transform: translateX(-50%) translateY(-14px);
+  }
+}
+
+.hero-eyebrow,
+.hero-title,
+.hero-subtitle,
+.hero-actions {
+  animation: fade-up 0.6s ease both;
+}
+
+.hero-eyebrow {
+  animation-delay: 0ms;
+}
+
+.hero-title {
+  animation-delay: 80ms;
+}
+
+.hero-subtitle {
+  animation-delay: 160ms;
+}
+
+.hero-actions {
+  animation-delay: 240ms;
+}
+
+.cta-panel {
+  animation: fade-up 0.6s ease both;
 }
 
 .welcome-topbar {
@@ -462,6 +513,31 @@ onMounted(async () => {
     transform var(--transition-base),
     box-shadow var(--transition-base),
     border-color var(--transition-base);
+  animation: fade-up 0.55s ease both;
+}
+
+.feature-card:nth-child(1) {
+  animation-delay: 0ms;
+}
+
+.feature-card:nth-child(2) {
+  animation-delay: 60ms;
+}
+
+.feature-card:nth-child(3) {
+  animation-delay: 120ms;
+}
+
+.feature-card:nth-child(4) {
+  animation-delay: 180ms;
+}
+
+.feature-card:nth-child(5) {
+  animation-delay: 240ms;
+}
+
+.feature-card:nth-child(6) {
+  animation-delay: 300ms;
 }
 
 .feature-card:hover {
@@ -632,6 +708,19 @@ a:focus-visible {
   .cta-primary,
   .cta-secondary {
     width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .welcome-aura,
+  .hero-eyebrow,
+  .hero-title,
+  .hero-subtitle,
+  .hero-actions,
+  .feature-card,
+  .cta-panel {
+    animation: none;
+    transition: none;
   }
 }
 </style>
