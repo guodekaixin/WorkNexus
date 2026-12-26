@@ -525,3 +525,39 @@ F6 错误码：`400 40001`（参数非法）、`403 40304`（越权查看名片�
 - 回答生成：`ModelGateway.answerWithCitations(question, contexts)`；默认桩把每条语境截断到 80 字符并逐行标 `[编号]`，无命中时回答「没有找到你有权限查看的相关资料。」；`LLM_PROVIDER=http` 时用 `model-large` 要求返回 `{answer, cited}`，异常或空回答回退桩结果。
 - 每次问答写一条审计：`action='ASSISTANT_RAG_ASK'`、`target_type='ASSISTANT_RAG'`、`target_id` 与 `operator_id` 为提问人、`data_scope='SELF'`、`purpose` 为问题前 120 字符。
 - 前端助手页输入区有「处理资料 / 查资料」模式切换；「查资料」模式下主按钮调用该接口并在下方展示回答与引用卡片。
+
+
+## 20. 网关缓存与限流（R6-3）
+
+### 配置（worknexus.gateway.*）
+
+| 配置项 | 默认 | 说明 |
+| --- | --- | --- |
+| `worknexus.gateway.cache.enabled` | `true` | 是否开启只读接口响应缓存 |
+| `worknexus.gateway.cache.ttl-ms` | `5000` | 缓存存活毫秒数 |
+| `worknexus.gateway.rate-limit.enabled` | `true` | 是否开启限流 |
+| `worknexus.gateway.rate-limit.login-per-minute` | `10` | `POST /api/auth/login` 每分钟每键额度 |
+| `worknexus.gateway.rate-limit.default-per-minute` | `60` | 其它被限流写接口每分钟每键额度 |
+
+环境变量覆盖：`GATEWAY_CACHE_ENABLED`、`GATEWAY_CACHE_TTL_MS`、`GATEWAY_RATE_LIMIT_ENABLED`、`GATEWAY_RATE_LIMIT_LOGIN_PER_MINUTE`、`GATEWAY_RATE_LIMIT_DEFAULT_PER_MINUTE`。
+
+### 过滤器顺序
+
+`TraceIdFilter`（Ordered.HIGHEST_PRECEDENCE + 10） -> `AuthFilter`（+20） -> `RateLimitFilter`（+30） -> `ResponseCacheFilter`（+40）。缓存与限流都在鉴权之后执行，不会绕过登录或权限校验。
+
+### 响应缓存
+
+- 只缓存 GET 且路径精确为 `/api/metrics/efficiency`、`/api/console/summary`、`/api/forum/topics` 的 200 JSON 响应；缓存键包含当前用户（`user:<id>` 或 `anon`）与完整查询串，避免跨用户、跨权限泄露。
+- 命中时响应头 `X-Cache: HIT` 并直接返回缓存内容；未命中时响应头 `X-Cache: MISS` 并回写过滤链结果。
+- 任意非 GET 请求会清空整张缓存，保证写后读到新数据；缓存条目在 TTL 到期后失效，map 超过 2000 条时顺带清理过期条目。
+
+### 限流
+
+- 只对 POST 生效：`/api/auth/login` 用登录额度；`/api/assistant/**` 前缀与 `/api/files/upload` 用默认额度；其它路径不限流。
+- 键：已认证用户 `user:<userId>`；未认证时取 `X-Forwarded-For` 第一段（没有则 `remoteAddr`），形如 `ip:<addr>`；本机回环地址同样计数，不做豁免。
+- 内存令牌桶：容量等于每分钟额度，按 `capacity / 60` 每秒补充；拒绝时返回 HTTP 429、`Retry-After`（整数秒）、响应体 `{"code":"42901","message":"操作过于频繁，请稍后再试"}`，并累加指标 `worknexus_ratelimit_rejected_total{path="login"|"default"}`。
+- 前端 `api/client.js` 对 429 统一提示「操作过于频繁，请稍后再试」；告警规则见 `monitoring/alerts.yml` 的 `HighRateLimitRejection`（5 分钟内拒绝速率超过 0.5/秒持续 2 分钟触发）。
+
+### 测试隔离
+
+`worknexus-api/src/test/resources/application.properties` 在测试环境关闭限流与缓存（`worknexus.gateway.rate-limit.enabled=false`、`worknexus.gateway.cache.enabled=false`），`GatewayIntegrationTest` 用 `@SpringBootTest(properties=...)` 显式开启，避免其它集成测试的多次登录触发限流或读到缓存旧值。

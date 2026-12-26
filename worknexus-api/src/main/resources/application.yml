@@ -70,3 +70,11 @@ worknexus:
     bootstrap-password: ${AUTH_BOOTSTRAP_PASSWORD:}
   phone:
     cipher-key: ${PHONE_CIPHER_KEY:dev-default-not-a-real-key}
+  gateway:
+    cache:
+      enabled: ${GATEWAY_CACHE_ENABLED:true}
+      ttl-ms: ${GATEWAY_CACHE_TTL_MS:5000}
+    rate-limit:
+      enabled: ${GATEWAY_RATE_LIMIT_ENABLED:true}
+      login-per-minute: ${GATEWAY_RATE_LIMIT_LOGIN_PER_MINUTE:10}
+      default-per-minute: ${GATEWAY_RATE_LIMIT_DEFAULT_PER_MINUTE:60}

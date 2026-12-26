@@ -107,11 +107,14 @@ export async function request(path, options = {}) {
       notifyUnauthorized(url)
     }
     const body = data && typeof data === 'object' ? data : {}
-    const message =
+    let message =
       body.message ||
       body.error ||
       (typeof data === 'string' && data) ||
       `请求失败（HTTP ${response.status}）`
+    if (response.status === 429) {
+      message = body.message || '操作过于频繁，请稍后再试'
+    }
     const code = body.code !== undefined && body.code !== null ? String(body.code) : null
     throw createApiError(message, { code, status: response.status, payload: data })
   }

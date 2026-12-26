@@ -33,3 +33,12 @@ groups:
         annotations:
           summary: "WorkNexus P95 HTTP latency is above 1s"
           description: "The P95 HTTP request latency has been above 1 second for more than 2 minutes."
+
+      - alert: HighRateLimitRejection
+        expr: sum(rate(worknexus_ratelimit_rejected_total[5m])) > 0.5
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "WorkNexus is rejecting requests due to rate limit"
+          description: "Rate-limited responses (HTTP 429) have been above 0.5 per second for more than 2 minutes."
