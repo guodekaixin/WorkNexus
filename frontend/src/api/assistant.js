@@ -58,3 +58,5 @@ export function getCategories() {
 export function getTools() {
   return get(`${BASE}/tools`)
 }
+
+export function ragAsk(question) { return post(`${BASE}/rag/ask`, { question }) }

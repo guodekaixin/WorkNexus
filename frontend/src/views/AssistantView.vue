@@ -13,6 +13,7 @@ import {
   getSession,
   getTools,
   listSessions,
+  ragAsk,
   rejectResult,
   reviseResult,
   submitWork,
@@ -297,8 +298,14 @@ const submitting = ref(false)
 const uploading = ref(false)
 const actionError = ref(null)
 const fileInput = ref(null)
+const askMode = ref('work')
+const ragBusy = ref(false)
+const ragResult = ref(null)
+const ragError = ref(null)
 
-const canAsk = computed(() => Boolean(inputText.value.trim()) && !asking.value)
+const canAsk = computed(() =>
+  Boolean(inputText.value.trim()) && (askMode.value === 'rag' ? !ragBusy.value : !asking.value),
+)
 const canSubmit = computed(() => Boolean(inputText.value.trim()) && !submitting.value)
 
 async function runAsk(sessionId, content) {
@@ -345,6 +352,28 @@ async function handleAsk() {
     return
   }
   await runAsk(sessionId, content)
+}
+
+async function handleRagAsk() {
+  if (!ensureLogin()) return
+  if (ragBusy.value) return
+  const question = inputText.value.trim()
+  if (!question) return
+  if (question.length > MAX_INPUT_LENGTH) {
+    ragError.value = validationError('输入内容不能超过 10000 个字符')
+    return
+  }
+  ragBusy.value = true
+  ragError.value = null
+  try {
+    const result = await ragAsk(question)
+    ragResult.value = result
+    inputText.value = ''
+  } catch (cause) {
+    ragError.value = describeError(cause)
+  } finally {
+    ragBusy.value = false
+  }
 }
 
 async function handleSubmitText() {
@@ -1233,12 +1262,66 @@ onMounted(async () => {
             </template>
           </div>
 
+          <section v-if="ragResult" class="card rag-card" aria-label="查资料结果">
+            <header class="rag-head">
+              <span class="rag-title">查资料结果</span>
+              <button
+                type="button"
+                class="btn btn-ghost btn-small"
+                @click="ragResult = null"
+              >
+                清空结果
+              </button>
+            </header>
+            <p class="rag-answer">{{ ragResult.answer || '-' }}</p>
+            <ul
+              v-if="Array.isArray(ragResult.citations) && ragResult.citations.length"
+              class="citation-list"
+            >
+              <li
+                v-for="(citation, index) in ragResult.citations"
+                :key="index"
+                class="citation-item"
+              >
+                《{{ citation.title || '未命名文档' }}》 · {{ citation.docType || '-' }} · 来源
+                {{ sourceText(citation.source) }} · 分数 {{ formatScore(citation.score) }}
+              </li>
+            </ul>
+            <p v-if="Number(ragResult.filteredOut) > 0" class="filtered-note muted">
+              已按权限过滤 {{ Number(ragResult.filteredOut) }} 条无权查看的资料
+            </p>
+          </section>
+
           <div class="composer">
             <p v-if="authNotice" class="composer-notice" role="status">{{ authNotice }}</p>
             <p v-if="uploading" class="composer-status state-loading">正在上传并处理，请稍候...</p>
             <div v-if="actionError" class="state-error composer-error" role="alert">
               <span v-if="actionError.code" class="mono">{{ actionError.code }}</span>
               <span>{{ actionError.message }}</span>
+            </div>
+            <div v-if="ragError" class="state-error composer-error" role="alert">
+              <span v-if="ragError.code" class="mono">{{ ragError.code }}</span>
+              <span>{{ ragError.message }}</span>
+            </div>
+            <div class="mode-switch" role="group" aria-label="助手模式">
+              <button
+                type="button"
+                class="btn btn-small"
+                :class="askMode === 'work' ? 'btn-primary' : 'btn-ghost'"
+                :aria-pressed="askMode === 'work' ? 'true' : 'false'"
+                @click="askMode = 'work'"
+              >
+                处理资料
+              </button>
+              <button
+                type="button"
+                class="btn btn-small"
+                :class="askMode === 'rag' ? 'btn-primary' : 'btn-ghost'"
+                :aria-pressed="askMode === 'rag' ? 'true' : 'false'"
+                @click="askMode = 'rag'"
+              >
+                查资料
+              </button>
             </div>
             <textarea
               v-model="inputText"
@@ -1247,16 +1330,24 @@ onMounted(async () => {
               maxlength="10000"
               placeholder="输入问题，或粘贴要处理的数据（最多 10000 字）"
               aria-label="助手输入"
-              @keydown.ctrl.enter.prevent="handleAsk"
+              @keydown.ctrl.enter.prevent="askMode === 'rag' ? handleRagAsk() : handleAsk()"
             ></textarea>
             <div class="composer-actions">
               <button
                 type="button"
                 class="btn btn-primary"
                 :disabled="!canAsk"
-                @click="handleAsk"
+                @click="askMode === 'rag' ? handleRagAsk() : handleAsk()"
               >
-                {{ asking ? '思考中...' : '问助手' }}
+                {{
+                  askMode === 'rag'
+                    ? ragBusy
+                      ? '查找中...'
+                      : '查资料'
+                    : asking
+                      ? '思考中...'
+                      : '问助手'
+                }}
               </button>
               <button
                 type="button"
@@ -1926,6 +2017,46 @@ onMounted(async () => {
   line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.rag-card {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0 var(--space-4) var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  max-height: 240px;
+  overflow-y: auto;
+  min-width: 0;
+}
+
+.rag-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.rag-title {
+  color: var(--color-text);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.rag-answer {
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.mode-switch {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
 
 .composer {

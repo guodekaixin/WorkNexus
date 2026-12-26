@@ -143,6 +143,60 @@ public class HttpModelGateway implements ModelGateway {
         return fallbackGateway.extractTaskItems(rawText);
     }
 
+    @Override
+    public RagAnswer answerWithCitations(String question, List<String> contexts) {
+        try {
+            RagAnswer answer = answerWithCitationsViaModel(question, contexts);
+            if (answer != null) {
+                return answer;
+            }
+        } catch (RuntimeException ex) {
+            // fall through to stub behavior
+        }
+        return fallbackGateway.answerWithCitations(question, contexts);
+    }
+
+    private RagAnswer answerWithCitationsViaModel(String question, List<String> contexts) {
+        StringBuilder userPrompt = new StringBuilder("问题：");
+        userPrompt.append(question == null ? "" : question).append("\n资料：");
+        List<String> safeContexts = contexts == null ? List.of() : contexts;
+        for (int i = 0; i < safeContexts.size(); i++) {
+            String context = safeContexts.get(i) == null ? "" : safeContexts.get(i);
+            String excerpt = context.length() > 300 ? context.substring(0, 300) : context;
+            userPrompt.append('\n').append(i + 1).append(". ").append(excerpt);
+        }
+        Map<String, Object> parsed = chatForJson(modelLarge,
+                "只根据给定资料回答，不得编造；回答里用 [编号] 标注引用；只输出严格 JSON："
+                        + "{\"answer\":\"...\",\"cited\":[1,2]}",
+                userPrompt.toString());
+        if (parsed == null) {
+            return null;
+        }
+        Object rawAnswer = parsed.get("answer");
+        if (!(rawAnswer instanceof String answer) || answer.isBlank()) {
+            return null;
+        }
+        List<Integer> cited = new ArrayList<>();
+        Object rawCited = parsed.get("cited");
+        if (rawCited instanceof List<?> values) {
+            int max = safeContexts.size();
+            for (Object value : values) {
+                if (!(value instanceof Number number)) {
+                    continue;
+                }
+                double asDouble = number.doubleValue();
+                if (asDouble != Math.rint(asDouble)) {
+                    continue;
+                }
+                int index = number.intValue();
+                if (index >= 1 && index <= max) {
+                    cited.add(index);
+                }
+            }
+        }
+        return new RagAnswer(answer, cited);
+    }
+
     private List<TaskItemDraft> extractTaskItemsViaModel(String rawText) {
         try {
             Map<String, Object> parsed = chatForJson(modelSmall,

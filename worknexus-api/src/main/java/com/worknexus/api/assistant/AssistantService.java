@@ -1,6 +1,7 @@
 package com.worknexus.api.assistant;
 
 import com.worknexus.api.auth.RbacService;
+import com.worknexus.common.TraceContext;
 import com.worknexus.domain.imports.ImportRequest;
 import com.worknexus.domain.imports.ImportResult;
 import com.worknexus.domain.imports.SourceType;
@@ -10,9 +11,11 @@ import com.worknexus.domain.state.PipelineCode;
 import com.worknexus.infra.imports.ImportService;
 import com.worknexus.infra.storage.StorageService;
 import com.worknexus.infra.vector.VectorStoreService;
+import com.worknexus.pipeline.AuditService;
 import com.worknexus.pipeline.PipelineOrchestrator;
 import com.worknexus.pipeline.ReviewService;
 import com.worknexus.pipeline.agent.AgentTool;
+import com.worknexus.pipeline.agent.ModelGateway;
 import com.worknexus.pipeline.agent.ToolRegistry;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -88,6 +91,8 @@ public class AssistantService {
     private final StorageService storageService;
     private final ToolRegistry toolRegistry;
     private final RbacService rbacService;
+    private final ModelGateway modelGateway;
+    private final AuditService auditService;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public AssistantService(
@@ -98,7 +103,9 @@ public class AssistantService {
             VectorStoreService vectorStoreService,
             StorageService storageService,
             ToolRegistry toolRegistry,
-            RbacService rbacService) {
+            RbacService rbacService,
+            ModelGateway modelGateway,
+            AuditService auditService) {
         this.jdbcTemplate = jdbcTemplate;
         this.importService = importService;
         this.pipelineOrchestrator = pipelineOrchestrator;
@@ -107,6 +114,8 @@ public class AssistantService {
         this.storageService = storageService;
         this.toolRegistry = toolRegistry;
         this.rbacService = rbacService;
+        this.modelGateway = modelGateway;
+        this.auditService = auditService;
     }
 
     // ---------------------------------------------------------------- sessions
@@ -201,6 +210,44 @@ public class AssistantService {
                 sessionId, ROLE_ASSISTANT, KIND_TEXT, retrieval.reply(), null, traceId, citationsJson);
         List<MessageItem> messages = loadMessagesByIds(userId, sessionId, userMessageId, replyMessageId);
         return new AskResponse(messages, retrieval.citations(), retrieval.filteredOut());
+    }
+
+    // ------------------------------------------------------------------- rag
+
+    public RagResponse ragAsk(Long userId, String question) {
+        if (question == null || question.isBlank()) {
+            throw new IllegalArgumentException("提问内容不能为空");
+        }
+        String query = question.trim();
+        if (query.length() > MESSAGE_MAX_LENGTH) {
+            throw new IllegalArgumentException("提问内容长度不能超过 2000 个字符");
+        }
+        RetrievalResult retrieval = retrieve(userId, query);
+        List<String> contexts = new ArrayList<>();
+        for (Citation citation : retrieval.citations()) {
+            contexts.add("《" + (citation.title() == null ? "" : citation.title())
+                    + "》（类型：" + (citation.docType() == null ? "" : citation.docType())
+                    + "，来源：" + (citation.source() == null ? "" : citation.source()) + "）");
+        }
+        ModelGateway.RagAnswer ragAnswer =
+                modelGateway.answerWithCitations(query, contexts);
+        String answer = ragAnswer == null || ragAnswer.answer() == null
+                || ragAnswer.answer().isBlank()
+                ? retrieval.reply()
+                : ragAnswer.answer();
+        String traceId = TraceContext.current();
+        if (traceId == null || traceId.isBlank()) {
+            traceId = newTraceId();
+        }
+        auditService.record(
+                userId,
+                "ASSISTANT_RAG_ASK",
+                "ASSISTANT_RAG",
+                userId,
+                AUDIT_SCOPE_SELF,
+                truncate(query, 120),
+                null);
+        return new RagResponse(answer, retrieval.citations(), retrieval.filteredOut(), traceId);
     }
 
     private RetrievalResult retrieve(Long userId, String query) {
@@ -1162,6 +1209,10 @@ public class AssistantService {
 
     public record AskResponse(
             List<MessageItem> messages, List<Citation> citations, int filteredOut) {
+    }
+
+    public record RagResponse(
+            String answer, List<Citation> citations, int filteredOut, String traceId) {
     }
 
     public record StepItem(

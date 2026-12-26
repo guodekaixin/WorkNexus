@@ -125,6 +125,22 @@ public class StubModelGateway implements ModelGateway {
         return items;
     }
 
+    @Override
+    public RagAnswer answerWithCitations(String question, List<String> contexts) {
+        if (contexts == null || contexts.isEmpty()) {
+            return new RagAnswer("没有找到你有权限查看的相关资料。", List.of());
+        }
+        StringBuilder answer = new StringBuilder("根据资料整理：");
+        List<Integer> cited = new ArrayList<>();
+        for (int i = 0; i < contexts.size(); i++) {
+            String context = contexts.get(i) == null ? "" : contexts.get(i);
+            String excerpt = context.length() > 80 ? context.substring(0, 80) : context;
+            answer.append('\n').append('[').append(i + 1).append("] ").append(excerpt);
+            cited.add(i + 1);
+        }
+        return new RagAnswer(answer.toString(), cited);
+    }
+
     private String dueHint(String segment) {
         Matcher dateMatcher = DATE_HINT_PATTERN.matcher(segment);
         if (dateMatcher.find()) {

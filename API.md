@@ -506,3 +506,22 @@ F6 错误码：`400 40001`（参数非法）、`403 40304`（越权查看名片�
 - 默认桩实现（`LLM_PROVIDER=stub`）：按换行、`；`、`;` 切段，去掉行首编号与项目符号，`title` 取前 40 个字符，`description` 为该段原文，`dueHint` 取第一个「X月X日」或「今天/明天/后天/本周X/下周X/本月底/月底」提示，无则 null；最多 50 条；没有可用条目时返回 400 `40001`「没有识别到可用的任务项」。
 - 真实模型（`LLM_PROVIDER=http`）：用 `model-small` 输出 `{items:[{title,description,dueHint}]}`，请求异常、解析失败或结果为空时自动回退桩结果。
 - 前端任务书模板面板的「智能拆解」按钮调用该接口，草稿可编辑、可删除，点「应用到任务项」把草稿写回模板的 `itemsJson`（`description` 追加「（建议截止：X）」），之后照原流程创建模板与任务书。
+
+
+## 19. RAG 知识问答（R6-2）
+
+### 接口
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/api/assistant/rag/ask` | 入参 `{question}`，返回 `{answer, citations, filteredOut, traceId}`；不创建或写入助手会话 |
+
+`citations` 每项为 `{documentId, title, docType, score, source}`（`source` 为 `VECTOR` 或 `LEXICAL`）。
+
+### 规则
+
+- `question` 为空或全空白返回 400 `40001`「提问内容不能为空」；去空白后超过 2000 字符返回 400 `40001`「提问内容长度不能超过 2000 个字符」；未登录返回 401。
+- 检索与权限过滤复用 `AssistantService.retrieve`：向量召回最多 8 条（`VECTOR_PROVIDER=stub` 时为空），关键词按标题/类型/编号召回最多 20 条；合并后按分数排序，逐条经 `canView` 校验（顶级账户全部可见；上传者本人；`document_acl` 中未过期的 ACTIVE 授权；查看人部门子树包含文档所属部门），最多保留 5 条引用，被过滤掉的条数记入 `filteredOut`。
+- 回答生成：`ModelGateway.answerWithCitations(question, contexts)`；默认桩把每条语境截断到 80 字符并逐行标 `[编号]`，无命中时回答「没有找到你有权限查看的相关资料。」；`LLM_PROVIDER=http` 时用 `model-large` 要求返回 `{answer, cited}`，异常或空回答回退桩结果。
+- 每次问答写一条审计：`action='ASSISTANT_RAG_ASK'`、`target_type='ASSISTANT_RAG'`、`target_id` 与 `operator_id` 为提问人、`data_scope='SELF'`、`purpose` 为问题前 120 字符。
+- 前端助手页输入区有「处理资料 / 查资料」模式切换；「查资料」模式下主按钮调用该接口并在下方展示回答与引用卡片。

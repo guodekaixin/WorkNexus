@@ -9,6 +9,7 @@ import com.worknexus.infra.imports.ImportService;
 import com.worknexus.infra.storage.StorageConfig;
 import com.worknexus.infra.vector.VectorConfig;
 import com.worknexus.pipeline.ArchiveStage;
+import com.worknexus.pipeline.AuditService;
 import com.worknexus.pipeline.CheckpointRepository;
 import com.worknexus.pipeline.ClassifyStage;
 import com.worknexus.pipeline.CoverageCalculator;
@@ -71,7 +72,8 @@ import org.springframework.web.bind.annotation.RestController;
         FormatValidator.class,
         ModelGatewayConfig.class,
         AgentRuntime.class,
-        AgentTraceRepository.class
+        AgentTraceRepository.class,
+        AuditService.class
 })
 public class AssistantController {
 
@@ -104,6 +106,16 @@ public class AssistantController {
             @RequestBody(required = false) AssistantService.AskRequest request) {
         String content = request == null ? null : request.content();
         return assistantService.ask(requireUserId(), sessionId, content);
+    }
+
+    @PostMapping("/rag/ask")
+    public AssistantService.RagResponse ragAsk(
+            @RequestBody(required = false) RagRequest request) {
+        return assistantService.ragAsk(
+                requireUserId(), request == null ? null : request.question());
+    }
+
+    public record RagRequest(String question) {
     }
 
     @PostMapping("/sessions/{id}/submit")

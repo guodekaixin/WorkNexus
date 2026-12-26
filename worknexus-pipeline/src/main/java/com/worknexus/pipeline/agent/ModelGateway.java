@@ -45,6 +45,21 @@ public interface ModelGateway {
     List<TaskItemDraft> extractTaskItems(String rawText);
 
     /**
+     * 基于给定资料回答问题并标注引用编号。
+     *
+     * @param question 用户问题
+     * @param contexts 已按权限过滤的资料语境列表
+     * @return 回答与引用的语境序号（从 1 开始）
+     */
+    RagAnswer answerWithCitations(String question, List<String> contexts);
+
+    /**
+     * 资料问答结果：回答正文与引用的语境序号列表。
+     */
+    record RagAnswer(String answer, List<Integer> cited) {
+    }
+
+    /**
      * 分类结果：categoryId、置信度与可解释理由（命中关键词等）。
      */
     record ClassifyResult(Long categoryId, double confidence, String reason) {
