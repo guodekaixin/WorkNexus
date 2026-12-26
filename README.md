@@ -188,6 +188,7 @@ DB_CONTAINER=my-mysql DB_PASSWORD='***' bash scripts/demo.sh
 - **模型权重外挂（W9-2）**：`Dockerfile` 的 `slim` 阶段用 `alpine:3` 从 fat jar 解出 `bge-small-zh.onnx` 与 `bge-small-zh-tokenizer.json` 到 `/out/models/bge-small-zh/`，并用 `zip -d` 删除约 53MB 的模型依赖 jar，再经 `layertools` 分层 `extract`；最终镜像按 `dependencies`、`spring-boot-loader`、`snapshot-dependencies`、`application` 分层 COPY，代码重建不重复推送模型依赖层。compose 中 app 设置 `VECTOR_MODEL_PATH=/app/models/bge-small-zh` 并挂载 `model-data:/app/models`；权重缺失时入口脚本从 `/app/models-baked/` 复制。`EmbeddingService` 读取 `worknexus.vector.model-path`（默认空）：非空且两个权重文件存在时使用 `ExternalBgeSmallZhEmbeddingModel`（`PoolingMode.CLS`、512 维），否则回退内置 `BgeSmallZhEmbeddingModel`，本地 `java -jar` 与离线测试行为不变。
 - **配置**：`vector.provider`（`VECTOR_PROVIDER`，默认 `stub`）与 `vector.qdrant-url`（`QDRANT_URL`，默认 `http://localhost:6333`）；`stub` 下向量写入为空操作、检索返回空列表，不依赖 Qdrant。`qdrant` 时自动确保集合 `worknexus`（512 维 Cosine），`POST /api/reviews/{id}/submit` 写经验库后索引经验案例，归档阶段索引文档 `normalizedText`，相似度阈值 0.35，HTTP 失败只告警不阻断主链路。
 - **评测脚本**：`bash scripts/vector-eval.sh` 默认 `VECTOR_PROVIDER=qdrant`，需先起 Qdrant；对 `scripts/vector-eval-fixture.json` 的 10 条标注样本建立索引并查询 top-3，输出 `recall@3`，>= 0.6 输出 `PASS`，结果只写临时目录不落仓库；Qdrant 未启动时明确报错并非零退出。
+- **看板演示数据脚本**：`bash scripts/demo-metrics-seed.sh` 往本地库写入 40 份「演示-」开头的文档与任务、188 条步骤、10 条复核、24 条 Agent 运行记录（固定 id 段 900001 起），让总览提效看板显示 40 个任务、80% 成功率、25% 复核率、62.5% Agent 闭环率、P95 381000ms 等数字；重复执行结果不变，`bash scripts/demo-metrics-seed.sh --reset` 只清理这批演示数据，不碰其他记录。
 
 ### 压测与 Prometheus 监控（W8-3）
 
@@ -275,6 +276,8 @@ WorkNexus/
 ├── DEVELOPMENT-WorkNexus.md    # 开发文档
 ├── scripts/
 │   ├── demo.sh                 # 四条主线演示脚本
+│   ├── demo-metrics-seed.sh    # 提效看板演示数据灌入与清理脚本
+│   ├── demo-metrics-seed.sql   # 提效看板演示数据 SQL（固定 id 段，幂等）
 │   ├── demo-fixture.sql        # 演示数据（幂等）
 │   ├── vector-eval.sh          # 向量检索 recall@3 评测脚本
 │   ├── vector-eval-fixture.json # 10 条标注样本
