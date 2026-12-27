@@ -1328,7 +1328,7 @@ onMounted(async () => {
               class="composer-textarea"
               rows="3"
               maxlength="10000"
-              placeholder="输入问题，或粘贴要处理的数据（最多 10000 字）"
+              placeholder="将执行 解析-重构-校验-分类-归档 并给出可确认结果；图片与扫描件会先做 OCR 识别。"
               aria-label="助手输入"
               @keydown.ctrl.enter.prevent="askMode === 'rag' ? handleRagAsk() : handleAsk()"
             ></textarea>

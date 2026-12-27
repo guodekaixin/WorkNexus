@@ -57,11 +57,12 @@ cd worknexus-api && bash ../mvn-local.sh spring-boot:run
 docker compose up -d --build
 ```
 
-compose 启动六个服务：
+compose 启动七个服务：
 
 | 服务 | 端口映射 |
 | --- | --- |
 | `app` | `8081:8080`（容器内 8080，宿主机 8081） |
+| `ocr` | `8866:8866`（RapidOCR 边车） |
 | `mysql` | `3307:3306` |
 | `minio` | `9000:9000`、`9001:9001` |
 | `qdrant` | `6333:6333`、`6334:6334` |
@@ -70,7 +71,21 @@ compose 启动六个服务：
 
 注意：compose 需要 `.env` 中的 `MYSQL_ROOT_PASSWORD` 与 `GRAFANA_ADMIN_PASSWORD`（缺失会直接报错退出）；`app` 会使用前者作为数据库口令。容器内应用地址为 `http://localhost:8081`。`app:8081` 默认使用 compose 内的 MinIO 对象存储。`VECTOR_PROVIDER` 默认 `stub`，现有 compose 演示不依赖 Qdrant；需要向量检索时设置 `VECTOR_PROVIDER=qdrant`。模型权重由镜像 slim 阶段从 fat jar 解出并随 `model-data` 卷挂到 `/app/models`，应用通过 `VECTOR_MODEL_PATH=/app/models/bge-small-zh` 从外挂目录加载（容器内 `/app/models/bge-small-zh` 缺少文件时入口脚本会从镜像内 `/app/models-baked` 复制）。
 
-### C. 前端控制台（`frontend/`）
+### C. OCR 边车（`ocr/`）
+
+`ocr/` 是本地 RapidOCR 边车服务（Flask，`POST /ocr` 识别图片文字并按识别框重建表格行，`GET /health` 返回 `{"status":"UP"}`）。后端 `worknexus.ocr.provider` 默认 `stub`（离线桩，不改变既有行为）；设为 `http` 时 PARSE 阶段会对图片/扫描件调用边车，把 `ocrText` 与 `tableRows` 写回 `data_record.payload`。
+
+```bash
+# 仅启动/重建 OCR 边车
+docker compose -p worknexus up -d --build ocr
+
+# 本地 Java 联调（应用不在 compose 内时）
+# OCR_PROVIDER=http OCR_ENDPOINT=http://localhost:8866 bash mvn-local.sh spring-boot:run
+```
+
+健康检查地址：`http://localhost:8866/health`。
+
+### D. 前端控制台（`frontend/`）
 
 浏览器控制台把后端能力做成可操作页面：Vue 3.5 + Vite 6 + vue-router 4，JavaScript `<script setup>`，不引重量级 UI 库；表单与表格组件用 CSS 变量落地 StyleKit `corporate-clean` 色板，骨架为 `dashboard-layout`（深色侧栏 + 顶栏 + 健康状态）。Vite 开发服务器把 `/api`、`/mcp`、`/actuator`、`/ws` 代理到后端，默认 `http://localhost:18090`，可用 `WORKNEXUS_BACKEND_URL` 覆盖。
 
@@ -140,6 +155,9 @@ npm run build
 | `AUTH_SECRET` | 令牌 HMAC-SHA256 签名密钥（启用且为空时启动生成进程内随机密钥并打 WARN） | |
 | `AUTH_BOOTSTRAP_PASSWORD` | 仅开发便利：非空时启动为 `password_hash IS NULL` 的 ACTIVE 用户写入该口令哈希，勿写入仓库 | |
 | `VECTOR_MODEL_PATH` | 外挂 BGE-small-zh 权重目录（含 `bge-small-zh.onnx` 与 `bge-small-zh-tokenizer.json`）；为空或文件缺失时回退内置 classpath 模型 | |
+| `OCR_PROVIDER` | OCR 实现：`stub`（离线默认）或 `http`（调用 OCR 边车；compose 内 app 默认 `http`） | |
+| `OCR_ENDPOINT` | OCR 边车地址（本机默认 `http://localhost:8866`，compose 内为 `http://ocr:8866`） | |
+| `OCR_TIMEOUT_MS` | OCR 请求超时毫秒数（默认 `15000`） | |
 | `GRAFANA_ADMIN_PASSWORD` | compose 中 Grafana `admin` 口令（必填，来自本机 `.env`） | |
 
 ### 登录鉴权与 RBAC（W9-1）
@@ -262,7 +280,12 @@ WorkNexus/
 ├── pom.xml                     # Maven 聚合工程
 ├── mvn-local.sh                # 本地 Maven 启动脚本（加载 .env）
 ├── Dockerfile                  # 应用镜像
-├── docker-compose.yml          # app / mysql / minio / qdrant / prometheus / grafana 六服务
+├── docker-compose.yml          # app / ocr / mysql / minio / qdrant / prometheus / grafana 七服务
+├── ocr/                        # RapidOCR 边车（Flask，8866）
+│   ├── Dockerfile
+│   ├── ocr_service.py          # /health 与 /ocr，行归并与表格行还原
+│   ├── test_grouping.py        # unittest 纯函数单测
+│   └── README.md
 ├── monitoring/
 │   ├── prometheus.yml          # 抓取 app:8080/actuator/prometheus（15s）
 │   ├── alerts.yml              # WorknexusDown / HighHttp5xxRate / HighP95Latency

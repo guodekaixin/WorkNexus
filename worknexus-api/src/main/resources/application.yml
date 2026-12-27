@@ -63,6 +63,10 @@ worknexus:
     max-file-size: ${STORAGE_MAX_FILE_SIZE:209715200}
   vector:
     model-path: ${VECTOR_MODEL_PATH:}
+  ocr:
+    provider: ${OCR_PROVIDER:stub}
+    endpoint: ${OCR_ENDPOINT:http://localhost:8866}
+    timeout-ms: ${OCR_TIMEOUT_MS:15000}
   auth:
     enabled: ${AUTH_ENABLED:false}
     secret: ${AUTH_SECRET:}

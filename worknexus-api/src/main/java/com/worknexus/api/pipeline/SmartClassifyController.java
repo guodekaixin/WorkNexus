@@ -1,6 +1,8 @@
 package com.worknexus.api.pipeline;
 
 import com.worknexus.common.TraceContext;
+import com.worknexus.infra.ocr.OcrConfig;
+import com.worknexus.infra.storage.StorageConfig;
 import com.worknexus.pipeline.ClassifyStage;
 import com.worknexus.pipeline.ParseStage;
 import com.worknexus.pipeline.ProgressHub;
@@ -22,7 +24,9 @@ import org.springframework.web.bind.annotation.RestController;
         ParseStage.class,
         ClassifyStage.class,
         ModelGatewayConfig.class,
-        ProgressHub.class
+        ProgressHub.class,
+        StorageConfig.class,
+        OcrConfig.class
 })
 public class SmartClassifyController {
 

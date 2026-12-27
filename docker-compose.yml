@@ -34,6 +34,17 @@ services:
     volumes:
       - qdrant-data:/qdrant/storage
 
+  ocr:
+    build: ./ocr
+    restart: unless-stopped
+    ports:
+      - "8866:8866"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8866/health', timeout=3).status == 200 else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
   app:
     build: "."
     restart: unless-stopped
@@ -42,6 +53,8 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
+      ocr:
+        condition: service_started
     environment:
       DB_URL: jdbc:mysql://mysql:3306/worknexus?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
       DB_USER: root
@@ -56,6 +69,9 @@ services:
       VECTOR_PROVIDER: ${VECTOR_PROVIDER:-stub}
       QDRANT_URL: http://qdrant:6333
       VECTOR_MODEL_PATH: /app/models/bge-small-zh
+      OCR_PROVIDER: ${OCR_PROVIDER:-http}
+      OCR_ENDPOINT: http://ocr:8866
+      OCR_TIMEOUT_MS: ${OCR_TIMEOUT_MS:-15000}
     volumes:
       - model-data:/app/models
 

@@ -1,6 +1,8 @@
 package com.worknexus.api.pipeline;
 
 import com.worknexus.common.TraceContext;
+import com.worknexus.infra.ocr.OcrConfig;
+import com.worknexus.infra.storage.StorageConfig;
 import com.worknexus.pipeline.ClassifyOnlyService;
 import com.worknexus.pipeline.ParseStage;
 import com.worknexus.pipeline.ProgressHub;
@@ -21,7 +23,9 @@ import org.springframework.web.bind.annotation.RestController;
         ClassifyOnlyService.class,
         RuleCategoryQueryTool.class,
         ParseStage.class,
-        ProgressHub.class
+        ProgressHub.class,
+        StorageConfig.class,
+        OcrConfig.class
 })
 public class ClassifyOnlyController {
 

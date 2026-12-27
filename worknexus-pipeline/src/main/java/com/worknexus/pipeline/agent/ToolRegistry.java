@@ -1,5 +1,6 @@
 package com.worknexus.pipeline.agent;
 
+import com.worknexus.infra.ocr.OcrProvider;
 import com.worknexus.infra.vector.VectorStoreService;
 import com.worknexus.pipeline.agent.tool.ApplyPatchTool;
 import com.worknexus.pipeline.agent.tool.AssembleStructureTool;
@@ -38,11 +39,14 @@ public class ToolRegistry {
     @Autowired(required = false)
     private VectorStoreService vectorStoreService;
 
+    @Autowired(required = false)
+    private OcrProvider ocrProvider;
+
     @PostConstruct
     public void init() {
         // 重构专用 5 个
         register(new ParseStrategyTool());
-        register(new OcrRegionTool());
+        register(new OcrRegionTool(ocrProvider));
         register(new SegmentDocumentTool());
         register(new AssembleStructureTool());
         register(new ValidateLosslessTool());

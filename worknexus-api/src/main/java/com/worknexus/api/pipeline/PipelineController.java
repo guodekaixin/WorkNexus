@@ -4,6 +4,7 @@ import com.worknexus.api.common.ApiConflictException;
 import com.worknexus.api.common.ApiNotFoundException;
 import com.worknexus.common.TraceContext;
 import com.worknexus.infra.files.FileAssetService;
+import com.worknexus.infra.ocr.OcrConfig;
 import com.worknexus.infra.storage.StorageConfig;
 import com.worknexus.infra.vector.VectorConfig;
 import com.worknexus.pipeline.ArchiveStage;
@@ -56,6 +57,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
         SnapshotService.class,
         CheckpointRepository.class,
         StorageConfig.class,
+        OcrConfig.class,
         VectorConfig.class
 })
 public class PipelineController {

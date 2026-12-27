@@ -586,3 +586,38 @@ F6 错误码：`400 40001`（参数非法）、`403 40304`（越权查看名片�
 - 返回：`columns` 固定 `["label","value"]`；不分组时单行 `label="合计"`；分组时按 `value DESC, label ASC` 排序，空标签文档显示「未分类」、任务显示「未分配」。
 - 审计：每次成功查询写 `NL_QUERY_RUN`（`target_type=NL_QUERY`、`target_id` 与 `operator_id` 为查询人、`data_scope=SELF`、`purpose` 为问题前 120 字）。
 - 前端：总览页「一句话查数」卡片调用该接口，展示分组/数值表格与可展开的解析结果。
+
+
+## 22. OCR 与表格还原（R6-5）
+
+### OCR 边车接口（`ocr/ocr_service.py`，监听 8866）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/health` | 返回 `{"status":"UP"}` |
+| POST | `/ocr` | 入参 JSON `{"imageBase64":"<base64>","mime":"image/png"}`；返回 `{"text":"...","lines":["..."],"tables":[["单元格1","单元格2"]]}` |
+
+- 识别：RapidOCR（`rapidocr-onnxruntime`，内置 PP-OCR 中文模型，懒加载单例），score < 0.5 的条目丢弃；识别框 4 点坐标取 min/max 得 left/right/top/bottom。
+- 行归并：同一行判定为 `abs(中心y - 行中心y) <= max(y_tolerance, 0.5 * 行高)`（默认 `y_tolerance=6.0`），行内按 `left` 升序；`lines` 为每行以单空格连接，`text` 为 `lines` 按换行连接；`tables` 为单元格数 >= 2 的行组成的字符串列表。
+- 错误：请求体非法、缺 `imageBase64` 或 base64/图片解码失败返回 400 `{"error":"..."}`；识别异常返回 500 `{"error":"ocr failed"}`，日志不打印图片内容。
+
+### 后端配置（`worknexus.ocr.*`）
+
+| 配置项 | 默认 | 说明 |
+| --- | --- | --- |
+| `worknexus.ocr.provider` | `stub` | `stub` 离线桩（永远返回空结果）或 `http` 调用边车 |
+| `worknexus.ocr.endpoint` | `http://localhost:8866` | OCR 边车地址（compose 内 app 为 `http://ocr:8866`） |
+| `worknexus.ocr.timeout-ms` | `15000` | 连接与读取超时毫秒数 |
+
+环境变量覆盖：`OCR_PROVIDER`、`OCR_ENDPOINT`、`OCR_TIMEOUT_MS`。`HttpOcrProvider` 在任何 HTTP 非 2xx、网络异常或响应解析失败时记录简短 WARN 并返回 `OcrResult.empty()`，不阻断流水线。
+
+### PARSE 阶段写入口径（`ParseStage`）
+
+- 仅当 `data_record.document_id` 对应的 `file_asset.mime` 以 `image/` 开头、`object_key` 非空且当前 `payload` 没有 `ocrText` 键（解析失败或缺失都算没有）时，读取对象字节调用 `OcrProvider.recognize`。
+- 识别结果 `text` 非空白时：把原 payload 解析为 JSON 对象（解析失败则新建空对象），写入 `ocrText`（识别全文），`tables` 非空时写入 `tableRows`；`UPDATE data_record SET payload = ? WHERE id = ?`，并以新 payload 作为 `normalizedText`。
+- `docType` 仍取原 payload 的 `doc_type`，取不到回退 `schema_code`；非图片、OCR 为空或异常时行为与原先一致。
+
+### `ocr_region` 工具
+
+- 无 `imageBase64` 参数：保持原返回 `{"tool":"ocr_region","region":"FULL_PAGE","status":"OK"}`。
+- 含 `imageBase64` 且 `OcrProvider` 可用：base64 解码后调用 `recognize`，有文字返回 `{"tool":"ocr_region","status":"OK","text":"..."}`；空结果、解码失败或异常返回 `{"tool":"ocr_region","status":"EMPTY","text":""}`。

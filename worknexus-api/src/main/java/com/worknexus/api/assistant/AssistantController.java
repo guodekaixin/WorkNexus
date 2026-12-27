@@ -6,6 +6,7 @@ import com.worknexus.infra.files.FileAssetService;
 import com.worknexus.infra.imports.DocumentImportedRecorder;
 import com.worknexus.infra.imports.ImportRepository;
 import com.worknexus.infra.imports.ImportService;
+import com.worknexus.infra.ocr.OcrConfig;
 import com.worknexus.infra.storage.StorageConfig;
 import com.worknexus.infra.vector.VectorConfig;
 import com.worknexus.pipeline.ArchiveStage;
@@ -62,6 +63,7 @@ import org.springframework.web.bind.annotation.RestController;
         SnapshotService.class,
         CheckpointRepository.class,
         StorageConfig.class,
+        OcrConfig.class,
         VectorConfig.class,
         ReviewService.class,
         ImportService.class,
