@@ -42,6 +42,59 @@ const SOURCE_LABELS = {
   VECTOR: '向量',
   LEXICAL: '词法',
 }
+const STEP_LABELS = {
+  PARSE: '解析',
+  RECONSTRUCT: '重构',
+  VALIDATE: '校验',
+  CLASSIFY: '分类',
+  ARCHIVE: '归档',
+  OCR: '文字识别',
+  AGENT_RECONSTRUCTING: '智能重构',
+  VALIDATING: '校验',
+  CLASSIFYING: '分类',
+  ARCHIVING: '归档',
+}
+const STATUS_LABELS = {
+  PENDING: '待处理',
+  QUEUED: '排队中',
+  WAITING: '等待中',
+  RUNNING: '运行中',
+  IN_PROGRESS: '运行中',
+  PARSING: '解析中',
+  AGENT_RECONSTRUCTING: '智能重构中',
+  VALIDATING: '校验中',
+  CLASSIFYING: '分类中',
+  AGENT_HANDLING: '智能补救中',
+  ARCHIVED: '已归档',
+  DONE: '已完成',
+  SUCCESS: '成功',
+  FAILED: '失败',
+  ERROR: '异常',
+  MANUAL_REVIEW: '待人工复核',
+  ESCALATED: '已升级处理',
+  CANCELLED: '已取消',
+  CANCELED: '已取消',
+  SKIPPED: '已跳过',
+  TIMEOUT: '已超时',
+  PENDING_CONFIRM: '待确认',
+  CONFIRMED: '已采纳',
+  REVISED: '已改判',
+  REJECTED: '已驳回',
+  APPROVED: '已通过',
+  TODO: '待开始',
+  DOING: '进行中',
+  BLOCKED: '受阻',
+  ACTIVE: '生效中',
+  DISABLED: '已停用',
+}
+
+function stepNameText(name) {
+  return STEP_LABELS[name] || name || '-'
+}
+
+function statusText(status) {
+  return STATUS_LABELS[status] || status || '-'
+}
 
 function describeError(cause) {
   const code = cause && cause.code !== undefined && cause.code !== null ? String(cause.code) : ''
@@ -88,7 +141,7 @@ function formatDuration(value) {
   if (value === null || value === undefined || value === '') return '-'
   const num = Number(value)
   if (!Number.isFinite(num)) return String(value)
-  return `${num} ms`
+  return `${num} 毫秒`
 }
 
 function truncateText(value, limit) {
@@ -845,7 +898,7 @@ onMounted(async () => {
 
 <template>
   <section class="assistant-view page-shell">
-    <header class="assistant-header">
+    <header class="page-head assistant-header">
       <div class="assistant-head-text">
         <h1 class="page-title">智能体助手</h1>
         <p class="page-subtitle">上传文件、粘贴文本或直接提问：我来整理、分类，并给出可确认的结果</p>
@@ -853,12 +906,12 @@ onMounted(async () => {
       <div class="assistant-tags">
         <span class="chip">{{ toolsCount }} 个共享工具</span>
         <span class="chip">结果可确认</span>
-        <span class="chip">traceId 可追溯</span>
+        <span class="chip">处理过程可追溯</span>
       </div>
     </header>
 
     <div class="assistant-layout">
-      <aside class="card session-panel" aria-label="会话列表">
+      <aside class="card ui-card session-panel" aria-label="会话列表">
         <div class="session-head">
           <span class="session-title">会话</span>
           <button
@@ -890,7 +943,7 @@ onMounted(async () => {
       </aside>
 
       <div class="chat-column">
-        <div class="card session-switcher">
+        <div class="card ui-card session-switcher">
           <label class="session-switcher-label" for="assistant-session-select">会话</label>
           <BaseSelect
             id="assistant-session-select"
@@ -912,7 +965,7 @@ onMounted(async () => {
         </div>
 
         <div
-          class="card chat-panel"
+          class="card ui-card chat-panel"
           @dragenter="onDragEnter"
           @dragover="onDragOver"
           @dragleave="onDragLeave"
@@ -964,7 +1017,7 @@ onMounted(async () => {
                     <article
                       v-for="result in [entry.result]"
                       :key="`result-${result.resultId}`"
-                      class="result-card card-soft"
+                      class="result-card card-soft ui-card"
                     >
                       <header class="result-head">
                         <span class="result-file-name">{{ result.fileName || '未命名文件' }}</span>
@@ -977,6 +1030,10 @@ onMounted(async () => {
 
                       <dl class="result-meta">
                         <div class="meta-item">
+                          <dt>结果编号</dt>
+                          <dd class="mono">{{ result.resultId }}</dd>
+                        </div>
+                        <div class="meta-item">
                           <dt>分类</dt>
                           <dd>{{ result.categoryName || '未分类' }}</dd>
                         </div>
@@ -985,7 +1042,7 @@ onMounted(async () => {
                           <dd class="mono">{{ formatConfidence(result.confidence) }}</dd>
                         </div>
                         <div class="meta-item meta-item--trace">
-                          <dt>traceId</dt>
+                          <dt>追踪号</dt>
                           <dd class="mono trace-id">{{ result.traceId || '-' }}</dd>
                         </div>
                       </dl>
@@ -1062,7 +1119,7 @@ onMounted(async () => {
                             </label>
                             <input
                               v-model="reviseForm.newName"
-                              class="inline-field"
+                              class="inline-field ui-input"
                               type="text"
                               maxlength="64"
                               :disabled="reviseForm.mode !== 'new'"
@@ -1071,7 +1128,7 @@ onMounted(async () => {
                             />
                             <input
                               v-model="reviseForm.note"
-                              class="inline-field"
+                              class="inline-field ui-input"
                               type="text"
                               placeholder="备注（可选）"
                               aria-label="改判备注"
@@ -1102,7 +1159,7 @@ onMounted(async () => {
                           <div class="inline-options">
                             <input
                               v-model="rejectReason"
-                              class="inline-field"
+                              class="inline-field ui-input"
                               type="text"
                               placeholder="驳回原因（可选）"
                               aria-label="驳回原因"
@@ -1165,9 +1222,9 @@ onMounted(async () => {
                         <template v-else-if="stepsState[result.resultId].data">
                           <p class="steps-meta">
                             任务状态：<span class="mono">
-                              {{ stepsState[result.resultId].data.taskStatus || '-' }}
+                              {{ statusText(stepsState[result.resultId].data.taskStatus) }}
                             </span>
-                            · traceId：<span class="mono trace-id">
+                            · 追踪号：<span class="mono trace-id">
                               {{ stepsState[result.resultId].data.traceId || result.traceId || '-' }}
                             </span>
                           </p>
@@ -1188,8 +1245,8 @@ onMounted(async () => {
                               class="step-row"
                             >
                               <div class="step-main">
-                                <span class="step-name">{{ step.stepName }}</span>
-                                <span class="badge">{{ step.status || '-' }}</span>
+                                <span class="step-name">{{ stepNameText(step.stepName) }}</span>
+                                <span class="badge">{{ statusText(step.status) }}</span>
                                 <span class="muted mono">{{ formatDuration(step.durationMs) }}</span>
                                 <button
                                   v-if="step.snapshotKey"
@@ -1205,7 +1262,7 @@ onMounted(async () => {
                           </ul>
 
                           <div class="agent-section">
-                            <p class="agent-title">Agent 补救</p>
+                            <p class="agent-title">智能体补救</p>
                             <p
                               v-if="
                                 !stepsState[result.resultId].data.agentSteps ||
@@ -1213,7 +1270,7 @@ onMounted(async () => {
                               "
                               class="muted"
                             >
-                              本次未触发 Agent 补救
+                              本次未触发智能体补救
                             </p>
                             <ul v-else class="agent-list">
                               <li
@@ -1222,7 +1279,7 @@ onMounted(async () => {
                                 class="agent-row"
                               >
                                 <span class="agent-tool">{{ agent.toolName || '-' }}</span>
-                                <span class="badge">{{ agent.runStatus || '-' }}</span>
+                                <span class="badge">{{ statusText(agent.runStatus) }}</span>
                                 <span class="muted mono">{{ formatDuration(agent.durationMs) }}</span>
                                 <span class="agent-thought">
                                   {{ truncateText(agent.thought, THOUGHT_LIMIT) || '-' }}
@@ -1236,7 +1293,7 @@ onMounted(async () => {
                             :key="`snapshot-${item.stepName}`"
                             class="snapshot-block"
                           >
-                            <p class="snapshot-title">快照：{{ item.stepName }}</p>
+                            <p class="snapshot-title">快照：{{ stepNameText(item.stepName) }}</p>
                             <p v-if="item.snap.loading" class="state-loading">快照加载中...</p>
                             <p v-else-if="item.snap.error" class="state-error">
                               快照加载失败：{{ item.snap.error.message }}
@@ -1276,7 +1333,7 @@ onMounted(async () => {
             </template>
           </div>
 
-          <section v-if="ragResult" class="card rag-card" aria-label="查资料结果">
+          <section v-if="ragResult" class="card ui-card rag-card" aria-label="查资料结果">
             <header class="rag-head">
               <span class="rag-title">查资料结果</span>
               <button
@@ -1339,7 +1396,7 @@ onMounted(async () => {
             </div>
             <textarea
               v-model="inputText"
-              class="composer-textarea"
+              class="composer-textarea ui-textarea"
               rows="3"
               maxlength="10000"
               placeholder="将执行 解析-重构-校验-分类-归档 并给出可确认结果；图片与扫描件会先做 OCR 识别。"

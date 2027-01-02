@@ -137,8 +137,8 @@ onMounted(loadList)
 </script>
 
 <template>
-  <section class="inbox-view">
-    <header class="inbox-header">
+  <section class="page-shell inbox-view">
+    <header class="page-head">
       <div class="inbox-title-row">
         <h1 class="page-title">通知</h1>
         <span class="unread-badge">未读 {{ unreadCount }}</span>
@@ -146,12 +146,12 @@ onMounted(loadList)
       <p class="page-subtitle">提及、重构、分类与复核动态都会汇总到这里</p>
     </header>
 
-    <section class="card inbox-card" aria-label="通知列表">
+    <section class="card ui-card inbox-card" aria-label="通知列表">
       <div class="inbox-toolbar">
-        <div class="filter-tabs" role="group" aria-label="通知筛选">
+        <div class="ui-tabs filter-tabs" role="group" aria-label="通知筛选">
           <button
             type="button"
-            class="tab-btn"
+            class="ui-tabs-item"
             :class="{ 'is-active': filter === 'all' }"
             :aria-pressed="filter === 'all'"
             @click="switchFilter('all')"
@@ -160,7 +160,7 @@ onMounted(loadList)
           </button>
           <button
             type="button"
-            class="tab-btn"
+            class="ui-tabs-item"
             :class="{ 'is-active': filter === 'unread' }"
             :aria-pressed="filter === 'unread'"
             @click="switchFilter('unread')"
@@ -220,15 +220,7 @@ onMounted(loadList)
 
 <style scoped>
 .inbox-view {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-}
-
-.inbox-header {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+  min-width: 0;
 }
 
 .inbox-title-row {
@@ -238,13 +230,6 @@ onMounted(loadList)
   gap: 10px;
 }
 
-.page-title {
-  color: var(--color-text);
-  font-size: 22px;
-  font-weight: 700;
-}
-
-.page-subtitle,
 .empty-hint {
   color: var(--color-text-muted);
   font-size: 12px;
@@ -280,36 +265,7 @@ onMounted(loadList)
 }
 
 .filter-tabs {
-  display: inline-flex;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  overflow: hidden;
-}
-
-.tab-btn {
-  min-height: 32px;
-  padding: 0 12px;
-  border: 0;
-  background: var(--color-card);
-  color: var(--color-text-secondary);
-  font-size: 13px;
-  transition:
-    background-color var(--transition-base),
-    color var(--transition-base);
-}
-
-.tab-btn + .tab-btn {
-  border-left: 1px solid var(--color-border);
-}
-
-.tab-btn:hover {
-  background: #f1f5f9;
-}
-
-.tab-btn.is-active {
-  background: var(--color-accent-soft);
-  color: var(--color-primary);
-  font-weight: 600;
+  align-self: flex-start;
 }
 
 .btn-small {
@@ -358,6 +314,10 @@ onMounted(loadList)
 .inbox-row:hover {
   border-color: var(--color-border-strong);
   background: var(--color-background);
+}
+
+.inbox-row:focus-visible {
+  border-color: var(--color-primary);
 }
 
 .inbox-row:disabled {

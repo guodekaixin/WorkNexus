@@ -408,7 +408,8 @@ onBeforeUnmount(() => {
   font-size: 14px;
   transition:
     background-color var(--transition-base),
-    color var(--transition-base);
+    color var(--transition-base),
+    box-shadow var(--transition-base);
 }
 
 .nav-link:hover {
@@ -418,6 +419,11 @@ onBeforeUnmount(() => {
 
 .nav-link:active {
   background: #273449;
+}
+
+.nav-link:focus-visible {
+  background: var(--sidebar-bg-hover);
+  color: #ffffff;
 }
 
 .nav-link.is-active {
@@ -512,6 +518,10 @@ onBeforeUnmount(() => {
 
 .menu-toggle:active {
   background: #e2e8f0;
+}
+
+.menu-toggle:focus-visible {
+  border-color: var(--color-primary);
 }
 
 .menu-toggle-bar {

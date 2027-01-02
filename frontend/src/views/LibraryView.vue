@@ -25,6 +25,51 @@ const exportResourceOptions = [
   { value: 'MY_FILES', label: '我的文件' },
   { value: 'MY_TASKS', label: '我的待办' },
 ]
+const RESOURCE_LABELS = { MY_FILES: '我的文件', MY_TASKS: '我的待办' }
+const SENSITIVITY_LABELS = { NORMAL: '普通', SENSITIVE: '敏感', SECRET: '机密' }
+const IMPORT_MODE_LABELS = { FULL_PIPELINE: '完整流水线', CLASSIFY_ONLY: '仅分类' }
+const SHARE_SOURCE_LABELS = { ACL: '授权共享', DISTRIBUTION: '下发' }
+const STATUS_LABELS = {
+  PENDING: '待处理',
+  PROCESSING: '处理中',
+  ARCHIVED: '已归档',
+  FAILED: '失败',
+  ACTIVE: '生效中',
+  REVOKED: '已撤销',
+  ACCEPTED: '已接收',
+  REJECTED: '已拒绝',
+  PENDING_CONFIRM: '待确认',
+  CONFIRMED: '已确认',
+  REVISED: '已改判',
+  CANCELLED: '已撤销',
+  EXPIRED: '已过期',
+}
+
+function resourceText(value) {
+  return RESOURCE_LABELS[value] || value || '-'
+}
+
+function sensitivityText(value) {
+  return SENSITIVITY_LABELS[value] || value || '普通'
+}
+
+function importModeText(value) {
+  return IMPORT_MODE_LABELS[value] || value || '-'
+}
+
+function shareSourceText(value) {
+  return SHARE_SOURCE_LABELS[value] || value || '-'
+}
+
+function statusText(value) {
+  return STATUS_LABELS[value] || value || '-'
+}
+
+function docTitle(row) {
+  if (row && row.title) return row.title
+  const id = row && row.documentId !== undefined && row.documentId !== null ? row.documentId : '-'
+  return `文档 #${id}`
+}
 const exportResource = ref('MY_FILES')
 const exportPurpose = ref('')
 const exportBusy = ref(false)
@@ -165,11 +210,11 @@ onMounted(() => {
       <p class="page-subtitle">集中查看你上传的文件、被共享的文档、你发起的下发与助手处理结果；导出需二次确认并单独留痕。</p>
     </header>
 
-    <section class="card export-bar">
+    <section class="card ui-card export-bar">
       <div class="export-bar-head">
         <div>
           <h2>导出数据</h2>
-          <p class="muted">先发起申请，核对条数与用途后再确认下载，审计日志会单独记录 DATA_EXPORT。</p>
+          <p class="muted">先发起申请，核对条数与用途后再确认下载，导出操作会单独记入审计。</p>
         </div>
       </div>
       <div class="export-controls">
@@ -181,7 +226,7 @@ onMounted(() => {
         />
         <input
           v-model="exportPurpose"
-          class="f6-input"
+          class="f6-input ui-input"
           type="text"
           maxlength="256"
           placeholder="导出用途（可选，会写入审计）"
@@ -197,28 +242,28 @@ onMounted(() => {
         <div>
           <strong>请确认导出</strong>
           <p class="muted">
-            范围 {{ pendingConfirm.resource }}，预计 {{ pendingConfirm.rowCount }} 条记录，
+            范围 {{ resourceText(pendingConfirm.resource) }}，预计 {{ pendingConfirm.rowCount }} 条记录，
             有效期至 {{ formatTime(pendingConfirm.expiresAt) }}。
           </p>
         </div>
         <div class="row">
           <button type="button" class="btn btn-primary" :disabled="confirmBusy" @click="confirmPending">
-            {{ confirmBusy ? '导出中…' : '确认并下载 CSV' }}
+            {{ confirmBusy ? '导出中…' : '确认并下载导出文件' }}
           </button>
           <button type="button" class="btn btn-ghost" :disabled="confirmBusy" @click="cancelPending">撤销</button>
         </div>
       </div>
     </section>
 
-    <section class="card list-card">
-      <div class="tabs" role="tablist">
+    <section class="card ui-card list-card">
+      <div class="tabs ui-tabs" role="tablist">
         <button
           v-for="tab in TABS"
           :key="tab.key"
           type="button"
           role="tab"
-          class="tab-btn"
-          :class="{ active: activeTab === tab.key }"
+          class="tab-btn ui-tabs-item"
+          :class="{ active: activeTab === tab.key, 'is-active': activeTab === tab.key }"
           :aria-selected="activeTab === tab.key"
           @click="activeTab = tab.key"
         >
@@ -232,7 +277,7 @@ onMounted(() => {
       <div v-else-if="error" class="state-error">{{ error }}</div>
       <div v-else-if="currentRows.length === 0" class="state-empty">当前分类下暂无记录。</div>
       <div v-else class="f6-table-wrap">
-        <table class="f6-table">
+        <table class="f6-table ui-table">
           <thead>
             <tr v-if="activeTab === 'files'">
               <th>文件名</th><th>大小</th><th>类型</th><th>导入模式</th><th>上传时间</th>
@@ -251,27 +296,27 @@ onMounted(() => {
             <tr v-if="activeTab === 'files'" v-for="row in currentRows" :key="`file-${row.fileId}`">
               <td>{{ row.fileName }}</td>
               <td>{{ formatSize(row.sizeBytes) }}</td>
-              <td><span class="badge">{{ row.sensitivity || 'NORMAL' }}</span></td>
-              <td>{{ row.importMode || '-' }}</td>
+              <td><span class="badge">{{ sensitivityText(row.sensitivity || 'NORMAL') }}</span></td>
+              <td>{{ importModeText(row.importMode) }}</td>
               <td class="muted">{{ formatTime(row.createdAt) }}</td>
             </tr>
             <tr v-else-if="activeTab === 'shared'" v-for="row in currentRows" :key="`shared-${row.source}-${row.id}`">
-              <td><span class="badge">{{ row.source === 'ACL' ? 'ACL 共享' : '下发' }}</span></td>
-              <td>{{ row.title || `文档 #${row.documentId}` }}</td>
+              <td><span class="badge">{{ shareSourceText(row.source) }}</span></td>
+              <td>{{ docTitle(row) }}</td>
               <td>{{ row.docType || '-' }}</td>
-              <td>{{ row.status || '-' }}</td>
+              <td>{{ statusText(row.status) }}</td>
               <td>{{ row.fromName || '-' }}</td>
               <td class="muted">{{ formatTime(row.expiresAt) }}</td>
             </tr>
             <tr v-else-if="activeTab === 'distributions'" v-for="row in currentRows" :key="`dist-${row.distributionId}`">
-              <td>{{ row.title || `文档 #${row.documentId}` }}</td>
+              <td>{{ docTitle(row) }}</td>
               <td>{{ row.targetName || row.targetUserId }}</td>
-              <td><span class="badge">{{ row.status }}</span></td>
+              <td><span class="badge">{{ statusText(row.status) }}</span></td>
               <td class="muted">{{ formatTime(row.createdAt) }}</td>
             </tr>
             <tr v-else v-for="row in currentRows" :key="`out-${row.resultId}`">
               <td>{{ row.fileName || `结果 #${row.resultId}` }}</td>
-              <td><span class="badge">{{ row.status }}</span></td>
+              <td><span class="badge">{{ statusText(row.status) }}</span></td>
               <td class="f6-clamp">{{ row.summary || '-' }}</td>
               <td class="mono muted">{{ row.traceId || '-' }}</td>
               <td class="muted">{{ formatTime(row.createdAt) }}</td>
@@ -281,20 +326,20 @@ onMounted(() => {
       </div>
     </section>
 
-    <section class="card list-card">
+    <section class="card ui-card list-card">
       <h2>我的导出记录</h2>
       <div v-if="exportRequests.length === 0" class="state-empty">暂无导出记录。</div>
       <div v-else class="f6-table-wrap">
-        <table class="f6-table">
+        <table class="f6-table ui-table">
           <thead>
             <tr><th>编号</th><th>范围</th><th>条数</th><th>状态</th><th>用途</th><th>创建时间</th></tr>
           </thead>
           <tbody>
             <tr v-for="item in exportRequests" :key="item.exportId">
               <td class="mono">#{{ item.exportId }}</td>
-              <td>{{ item.resource }}</td>
+              <td>{{ resourceText(item.resource) }}</td>
               <td>{{ item.rowCount }}</td>
-              <td><span class="badge">{{ item.status }}</span></td>
+              <td><span class="badge">{{ statusText(item.status) }}</span></td>
               <td>{{ item.purpose || '-' }}</td>
               <td class="muted">{{ formatTime(item.createdAt) }}</td>
             </tr>
@@ -328,21 +373,7 @@ onMounted(() => {
   gap: var(--space-2);
   margin-top: var(--space-3);
 }
-.f6-input {
-  min-height: 36px;
-  padding: 0 12px;
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  background: var(--color-card);
-  color: var(--color-text);
-  font-size: 13px;
-  font-family: inherit;
-}
-.f6-input:focus-visible {
-  outline: var(--focus-ring-width) solid var(--focus-ring-color);
-  outline-offset: var(--focus-ring-offset);
-}
-.export-controls .f6-input:nth-child(2) {
+.export-controls .f6-input {
   flex: 1 1 220px;
 }
 .export-controls .export-select {
@@ -375,49 +406,11 @@ onMounted(() => {
   font-size: 12px;
 }
 .tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
   margin-bottom: var(--space-4);
-}
-.tab-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 34px;
-  padding: 0 12px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-card);
-  color: var(--color-text-secondary);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-}
-.tab-btn.active {
-  border-color: var(--color-primary);
-  background: var(--color-accent-soft);
-  color: var(--color-primary);
 }
 .f6-table-wrap {
   width: 100%;
   overflow-x: auto;
-}
-.f6-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
-}
-.f6-table th,
-.f6-table td {
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--color-border);
-  text-align: left;
-  white-space: nowrap;
-}
-.f6-table th {
-  color: var(--color-text-muted);
-  font-weight: 600;
 }
 .f6-clamp {
   max-width: 280px;

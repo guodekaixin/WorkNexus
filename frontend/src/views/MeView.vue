@@ -10,6 +10,27 @@ import {
 import BaseSelect from '../components/ui/BaseSelect.vue'
 
 const TIER_LABELS = { TOP: '顶级', UPPER: '上级', LOWER: '下级' }
+const TAG_TYPE_LABELS = { TIME: '时间', DEPT: '部门', PROJECT: '项目', SECRECY: '保密' }
+const DATA_SCOPE_LABELS = { SELF: '本人', DEPT: '本部门', DEPT_TREE: '部门及下级', ALL: '全部' }
+const ROLE_LABELS = {
+  CEO: '顶级负责人',
+  VP: '分管副总',
+  DEPT_MANAGER: '部门主管',
+  STAFF: '普通员工',
+}
+
+function tagTypeText(value) {
+  return TAG_TYPE_LABELS[value] || value || '-'
+}
+
+function dataScopeText(value) {
+  return DATA_SCOPE_LABELS[value] || value || '-'
+}
+
+function roleText(roles) {
+  if (!Array.isArray(roles) || !roles.length) return '-'
+  return roles.map((role) => ROLE_LABELS[role] || role).join('、')
+}
 
 const profile = ref(null)
 const fullPhone = ref(null)
@@ -66,7 +87,7 @@ async function revealPhone() {
   try {
     const data = await getFullPhone()
     fullPhone.value = (data && data.phone) || null
-    notice.value = '完整手机号已解密展示，并写入 PHONE_DECRYPT 审计。'
+    notice.value = '完整手机号已解密展示，并已记入审计。'
   } catch (cause) {
     error.value = describeError(cause)
   } finally {
@@ -182,12 +203,12 @@ onMounted(loadMe)
       <p class="page-subtitle">查看本人资料、手机号脱敏与解密记录、谁看过我的信息；顶级账户可在此维护分类标签与评测保留集。</p>
     </header>
 
-    <div v-if="notice" class="f6-notice">{{ notice }}</div>
-    <div v-if="error" class="state-error">{{ error }}</div>
+    <div v-if="notice" class="f6-notice" role="status">{{ notice }}</div>
+    <div v-if="error" class="state-error" role="alert">{{ error }}</div>
     <div v-if="loading" class="state-loading">加载中…</div>
 
     <template v-else>
-      <section class="card profile-card" v-if="profile">
+      <section class="card ui-card profile-card" v-if="profile">
         <div class="row profile-head">
           <div class="avatar">{{ (profile.realName || profile.username || 'U').slice(0, 1) }}</div>
           <div>
@@ -199,7 +220,7 @@ onMounted(loadMe)
         <div class="profile-fields">
           <div><span class="muted">手机号（脱敏）</span><strong class="mono">{{ fullPhone || profile.phoneMasked || '未登记' }}</strong></div>
           <div><span class="muted">邮箱</span><strong>{{ profile.email || '未登记' }}</strong></div>
-          <div><span class="muted">角色</span><strong>{{ (profile.roles || []).join(', ') || '-' }}</strong></div>
+          <div><span class="muted">角色</span><strong>{{ roleText(profile.roles) }}</strong></div>
         </div>
         <div class="row" v-if="profile.phoneMasked">
           <button type="button" class="btn btn-ghost" :disabled="phoneBusy" @click="revealPhone">
@@ -208,19 +229,19 @@ onMounted(loadMe)
         </div>
       </section>
 
-      <section class="card list-card">
+      <section class="card ui-card list-card">
         <h2>谁看过我的信息</h2>
         <p class="muted card-desc">仅统计带用途声明的跨范围名片查看记录，普通本人访问不计入。</p>
         <div v-if="views.length === 0" class="state-empty">暂无他人查看你名片的记录。</div>
         <div v-else class="f6-table-wrap">
-          <table class="f6-table">
+          <table class="f6-table ui-table">
             <thead><tr><th>查看人</th><th>层级</th><th>用途声明</th><th>数据范围</th><th>时间</th></tr></thead>
             <tbody>
               <tr v-for="view in views" :key="view.id">
                 <td>{{ view.viewerName || `用户 #${view.viewerId}` }}</td>
                 <td>{{ TIER_LABELS[view.viewerTier] || view.viewerTier || '-' }}</td>
                 <td>{{ view.purpose || '-' }}</td>
-                <td><span class="badge">{{ view.dataScope || '-' }}</span></td>
+                <td><span class="badge">{{ dataScopeText(view.dataScope) }}</span></td>
                 <td class="muted">{{ formatTime(view.viewedAt) }}</td>
               </tr>
             </tbody>
@@ -229,12 +250,12 @@ onMounted(loadMe)
       </section>
 
       <template v-if="isTop">
-        <div v-if="adminError" class="state-error">{{ adminError }}</div>
+        <div v-if="adminError" class="state-error" role="alert">{{ adminError }}</div>
         <div class="admin-grid">
-          <section class="card list-card">
+          <section class="card ui-card list-card">
             <h2>分类树维护</h2>
             <div class="row form-row">
-              <input v-model="categoryName" class="f6-input" type="text" maxlength="64" placeholder="新分类名称" />
+              <input v-model="categoryName" class="f6-input ui-input" type="text" maxlength="64" placeholder="新分类名称" />
               <BaseSelect
                 v-model="categoryParent"
                 class="form-row-select"
@@ -256,31 +277,31 @@ onMounted(loadMe)
             </ul>
           </section>
 
-          <section class="card list-card">
+          <section class="card ui-card list-card">
             <h2>标签维护</h2>
             <div class="row form-row">
-              <input v-model="tagName" class="f6-input" type="text" maxlength="64" placeholder="新标签名称" />
+              <input v-model="tagName" class="f6-input ui-input" type="text" maxlength="64" placeholder="新标签名称" />
               <button type="button" class="btn btn-primary" :disabled="adminBusy" @click="addTag">新增</button>
             </div>
             <div v-if="tags.length === 0" class="state-empty">暂无标签。</div>
             <ul v-else class="admin-list">
               <li v-for="tag in tags" :key="tag.id">
-                <div><strong>{{ tag.name }}</strong><span class="muted"> · {{ tag.type }} · {{ tag.documentCount }} 篇文档</span></div>
+                <div><strong>{{ tag.name }}</strong><span class="muted"> · {{ tagTypeText(tag.type) }} · {{ tag.documentCount }} 篇文档</span></div>
                 <button type="button" class="btn btn-danger btn-sm" :disabled="adminBusy" @click="removeTag(tag.id)">删除</button>
               </li>
             </ul>
           </section>
         </div>
 
-        <section class="card list-card">
+        <section class="card ui-card list-card">
           <div class="list-head">
-            <h2>评测冻结保留集（20%）</h2>
+            <h2>评测冻结样本（20%）</h2>
             <div class="row">
               <button type="button" class="btn btn-primary" :disabled="adminBusy" @click="freeze">冻结 20%</button>
               <button type="button" class="btn btn-ghost" :disabled="adminBusy" @click="unfreeze">解除冻结</button>
             </div>
           </div>
-          <p class="muted card-desc">冻结样本标记为 is_holdout=1 且 frozen=1，常规调参跑批自动排除，仅供 holdoutOnly 评估使用。</p>
+          <p class="muted card-desc">冻结样本用于评测验证，常规调参跑批会自动排除，只有选择「仅使用冻结评测样本」跑批时才纳入。</p>
           <div class="dataset-stats">
             <div><span class="muted">样本总数</span><strong>{{ dataset.total || 0 }}</strong></div>
             <div><span class="muted">保留集</span><strong>{{ dataset.holdout || 0 }}</strong></div>
@@ -354,22 +375,6 @@ onMounted(loadMe)
   width: 100%;
   overflow-x: auto;
 }
-.f6-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
-}
-.f6-table th,
-.f6-table td {
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--color-border);
-  text-align: left;
-  white-space: nowrap;
-}
-.f6-table th {
-  color: var(--color-text-muted);
-  font-weight: 600;
-}
 .f6-notice {
   padding: var(--space-3);
   border: 1px solid color-mix(in srgb, var(--color-success) 30%, transparent);
@@ -386,16 +391,6 @@ onMounted(loadMe)
 .form-row {
   flex-wrap: wrap;
   margin: var(--space-3) 0;
-}
-.f6-input {
-  min-height: 34px;
-  padding: 0 10px;
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  background: var(--color-card);
-  color: var(--color-text);
-  font-size: 13px;
-  font-family: inherit;
 }
 .form-row .f6-input {
   flex: 1 1 120px;

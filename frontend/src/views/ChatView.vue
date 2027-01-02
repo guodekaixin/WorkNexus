@@ -12,8 +12,43 @@ import BaseSelect from '../components/ui/BaseSelect.vue'
 
 const CONVERSATION_TYPES = ['TASK', 'DOC', 'REVIEW', 'DIRECT']
 const MESSAGE_TYPES = ['TEXT', 'FILE', 'SYSTEM']
-const conversationTypeOptions = CONVERSATION_TYPES.map((value) => ({ value, label: value }))
-const messageTypeOptions = MESSAGE_TYPES.map((value) => ({ value, label: value }))
+const CONVERSATION_TYPE_LABELS = {
+  TASK: '任务',
+  DOC: '文档',
+  REVIEW: '复核',
+  DIRECT: '单聊',
+}
+const MESSAGE_TYPE_LABELS = {
+  TEXT: '文字',
+  FILE: '文件',
+  SYSTEM: '系统提示',
+}
+const WS_STATUS_LABELS = {
+  closed: '未连接',
+  connecting: '连接中',
+  open: '已连接',
+  error: '连接异常',
+}
+const conversationTypeOptions = CONVERSATION_TYPES.map((value) => ({
+  value,
+  label: CONVERSATION_TYPE_LABELS[value] || value,
+}))
+const messageTypeOptions = MESSAGE_TYPES.map((value) => ({
+  value,
+  label: MESSAGE_TYPE_LABELS[value] || value,
+}))
+
+function conversationTypeText(type) {
+  return CONVERSATION_TYPE_LABELS[type] || type || '-'
+}
+
+function messageTypeText(type) {
+  return MESSAGE_TYPE_LABELS[type] || type || '-'
+}
+
+function wsStatusText(status) {
+  return WS_STATUS_LABELS[status] || status || '-'
+}
 
 const conversations = ref([])
 const convBusy = ref(false)
@@ -134,17 +169,17 @@ async function handleCreateConversation() {
   createError.value = null
   createResult.value = null
   if (!CONVERSATION_TYPES.includes(newType.value)) {
-    createError.value = validationError('type 只能是 TASK / DOC / REVIEW / DIRECT')
+    createError.value = validationError('会话类型只能选择任务、文档、复核或单聊')
     return
   }
   const title = newTitle.value.trim()
   if (!title) {
-    createError.value = validationError('title 不能为空')
+    createError.value = validationError('标题不能为空')
     return
   }
   const ref = parseOptionalPositiveInt(newRefId.value)
   if (!ref.ok) {
-    createError.value = validationError('refId 可空，填写时必须为正整数')
+    createError.value = validationError('关联编号可留空，填写时必须为正整数')
     return
   }
   createBusy.value = true
@@ -181,12 +216,12 @@ async function handleLoadMessages() {
   msgError.value = null
   const convId = parsePositiveInt(conversationId.value)
   if (convId === null) {
-    msgError.value = validationError('conversationId 必须为正整数')
+    msgError.value = validationError('会话编号必须为正整数')
     return
   }
   const after = parseNonNegativeInt(afterMsgId.value === '' ? '0' : afterMsgId.value)
   if (after === null) {
-    msgError.value = validationError('after 必须为非负整数')
+    msgError.value = validationError('起始消息编号必须为非负整数')
     return
   }
   msgBusy.value = true
@@ -205,28 +240,28 @@ async function handleSendMessage() {
   sendResult.value = null
   const convId = parsePositiveInt(conversationId.value)
   if (convId === null) {
-    sendError.value = validationError('conversationId 必须为正整数')
+    sendError.value = validationError('会话编号必须为正整数')
     return
   }
   const sender = parseOptionalPositiveInt(senderId.value)
   if (!sender.ok) {
-    sendError.value = validationError('senderId 可空，填写时必须为正整数')
+    sendError.value = validationError('发送人编号可留空，填写时必须为正整数')
     return
   }
   if (!MESSAGE_TYPES.includes(msgType.value)) {
-    sendError.value = validationError('msgType 只能是 TEXT / FILE / SYSTEM')
+    sendError.value = validationError('消息类型只能选择文字、文件或系统提示')
     return
   }
   const text = content.value.trim()
   if (msgType.value !== 'FILE' && !text) {
-    sendError.value = validationError('msgType 为 TEXT / SYSTEM 时 content 不能为空')
+    sendError.value = validationError('文字或系统提示消息的内容不能为空')
     return
   }
   let assetId = null
   if (msgType.value === 'FILE') {
     assetId = parsePositiveInt(fileAssetId.value)
     if (assetId === null) {
-      sendError.value = validationError('msgType 为 FILE 时 fileAssetId 必须为正整数')
+      sendError.value = validationError('文件消息的附件编号必须为正整数')
       return
     }
   }
@@ -256,12 +291,12 @@ async function handleMarkRead() {
   markResult.value = null
   const convId = parsePositiveInt(conversationId.value)
   if (convId === null) {
-    markError.value = validationError('conversationId 必须为正整数')
+    markError.value = validationError('会话编号必须为正整数')
     return
   }
   const msgId = parsePositiveInt(markMsgId.value)
   if (msgId === null) {
-    markError.value = validationError('msgId 必须为正整数')
+    markError.value = validationError('消息编号必须为正整数')
     return
   }
   markBusy.value = true
@@ -278,7 +313,7 @@ function handleConnectWs() {
   wsError.value = null
   const convId = parsePositiveInt(conversationId.value)
   if (convId === null) {
-    wsError.value = validationError('请先填写正整数 conversationId 再连接 WebSocket')
+    wsError.value = validationError('请先填写正整数会话编号再连接实时推送')
     return
   }
   if (wsSocket) {
@@ -351,44 +386,44 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="chat-view">
-    <header class="page-header">
+  <section class="page-shell chat-view">
+    <header class="page-head">
       <h1 class="page-title">会话</h1>
-      <p class="page-subtitle">会话列表与创建、消息增量拉取与发送、WebSocket 实时通知与 FILE 附件下载</p>
+      <p class="page-subtitle">查看会话列表、发起新会话、收发消息与标记已读，新消息会自动出现在列表中。</p>
     </header>
 
     <div class="two-col">
-      <section class="card panel" aria-labelledby="conv-title">
+      <section class="card ui-card panel" aria-labelledby="conv-title">
         <div class="panel-head">
-          <h2 id="conv-title" class="panel-title">会话列表（演示用户 userId=1）</h2>
+          <h2 id="conv-title" class="panel-title">会话列表（演示用户）</h2>
           <button type="button" class="btn" :disabled="convBusy" @click="handleLoadConversations">
             {{ convBusy ? '加载中...' : '刷新会话列表' }}
           </button>
         </div>
-        <p class="panel-desc">GET /api/chat/conversations：返回 type/refId/title/lastMsgAt/unreadCount。</p>
+        <p class="panel-desc">选择或新建会话，查看未读消息数量。</p>
 
         <div v-if="convError" class="error-banner" role="alert">
           <span v-if="convError.code" class="error-code font-mono">{{ convError.code }}</span>
           <span>{{ convError.message }}</span>
         </div>
-        <p v-if="convLoaded && !conversations.length" class="empty-hint">该用户暂无会话</p>
+        <p v-if="convLoaded && !conversations.length" class="state-empty">该用户暂无会话</p>
         <div v-else-if="conversations.length" class="table-scroll">
-          <table class="dense-table">
+          <table class="dense-table ui-table">
             <thead>
               <tr>
-                <th>id</th>
-                <th>type</th>
-                <th>refId</th>
-                <th>title</th>
-                <th>lastMsgAt</th>
-                <th>unread</th>
+                <th>编号</th>
+                <th>类型</th>
+                <th>关联编号</th>
+                <th>标题</th>
+                <th>最近消息时间</th>
+                <th>未读</th>
                 <th>操作</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="item in conversations" :key="item.id">
                 <td class="font-mono">{{ item.id }}</td>
-                <td class="font-mono">{{ item.type }}</td>
+                <td>{{ conversationTypeText(item.type) }}</td>
                 <td class="font-mono">{{ item.refId ?? '—' }}</td>
                 <td>{{ item.title }}</td>
                 <td class="font-mono">{{ item.lastMsgAt ?? '—' }}</td>
@@ -402,13 +437,13 @@ onBeforeUnmount(() => {
             </tbody>
           </table>
         </div>
-        <p v-else class="empty-hint">点击「刷新会话列表」加载当前用户的会话。</p>
+        <p v-else class="state-empty">点击「刷新会话列表」加载当前用户的会话。</p>
       </section>
 
-      <section class="card panel" aria-labelledby="create-conv-title">
+      <section class="card ui-card panel" aria-labelledby="create-conv-title">
         <h2 id="create-conv-title" class="panel-title">创建或加入会话</h2>
         <p class="panel-desc">
-          POST /api/chat/conversations：同一 type + refId 已存在时加入已有会话，否则新建（owner=1）。
+          填写标题并选择类型（任务、文档、复核、单聊），发起新的对话。
         </p>
 
         <div v-if="createError" class="error-banner" role="alert">
@@ -416,28 +451,26 @@ onBeforeUnmount(() => {
           <span>{{ createError.message }}</span>
         </div>
         <div v-if="createResult" class="success-banner" role="status">
-          会话已就绪：conversationId=<span class="font-mono">{{
-            createResult.conversationId
-          }}</span>
+          会话已就绪，会话编号：<span class="font-mono">{{ createResult.conversationId }}</span>
         </div>
 
         <form class="stack-form" @submit.prevent="handleCreateConversation">
           <div class="field-row">
             <div class="field">
-              <label class="field-label" for="new-type">type</label>
+              <label class="field-label" for="new-type">会话类型</label>
               <BaseSelect id="new-type" v-model="newType" :options="conversationTypeOptions" />
             </div>
             <div class="field">
-              <label class="field-label" for="new-ref">refId（可空）</label>
-              <input id="new-ref" v-model="newRefId" class="field-input" type="number" min="1" />
+              <label class="field-label" for="new-ref">关联编号（可空）</label>
+              <input id="new-ref" v-model="newRefId" class="field-input ui-input" type="number" min="1" />
             </div>
           </div>
           <div class="field">
-            <label class="field-label" for="new-title">title</label>
+            <label class="field-label" for="new-title">标题</label>
             <input
               id="new-title"
               v-model="newTitle"
-              class="field-input"
+              class="field-input ui-input"
               type="text"
               required
               aria-label="会话标题"
@@ -453,11 +486,10 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="two-col">
-      <section class="card panel" aria-labelledby="msg-list-title">
+      <section class="card ui-card panel" aria-labelledby="msg-list-title">
         <h2 id="msg-list-title" class="panel-title">消息列表</h2>
         <p class="panel-desc">
-          GET /api/chat/conversations/{id}/messages?after=N：按 id 增量拉取并推进已读；FILE 消息返回 300 秒预签名
-          fileUrl。
+          按消息编号增量拉取并推进已读；文件消息会附带限时下载链接。
         </p>
 
         <div v-if="msgError" class="error-banner" role="alert">
@@ -467,26 +499,26 @@ onBeforeUnmount(() => {
 
         <form class="query-bar" @submit.prevent="handleLoadMessages">
           <div class="field">
-            <label class="field-label" for="msg-conv">conversationId</label>
+            <label class="field-label" for="msg-conv">会话编号</label>
             <input
               id="msg-conv"
               v-model="conversationId"
-              class="field-input field-input--compact"
+              class="field-input field-input--compact ui-input"
               type="number"
               min="1"
               required
-              aria-label="消息所属会话 ID"
+              aria-label="消息所属会话编号"
             />
           </div>
           <div class="field">
-            <label class="field-label" for="msg-after">after</label>
+            <label class="field-label" for="msg-after">起始消息编号</label>
             <input
               id="msg-after"
               v-model="afterMsgId"
-              class="field-input field-input--compact"
+              class="field-input field-input--compact ui-input"
               type="number"
               min="0"
-              aria-label="增量拉取游标消息 ID"
+              aria-label="增量拉取起始消息编号"
             />
           </div>
           <div class="form-actions">
@@ -496,17 +528,17 @@ onBeforeUnmount(() => {
           </div>
         </form>
 
-        <p v-if="msgLoaded && !messages.length" class="empty-hint">该会话暂无消息</p>
+        <p v-if="msgLoaded && !messages.length" class="state-empty">该会话暂无消息</p>
         <div v-else-if="messages.length" class="table-scroll">
-          <table class="dense-table">
+          <table class="dense-table ui-table">
             <thead>
               <tr>
-                <th>id</th>
-                <th>senderId</th>
-                <th>msgType</th>
-                <th>content</th>
-                <th>fileAssetId</th>
-                <th>createdAt</th>
+                <th>编号</th>
+                <th>发送人编号</th>
+                <th>消息类型</th>
+                <th>内容</th>
+                <th>附件编号</th>
+                <th>时间</th>
                 <th>附件</th>
               </tr>
             </thead>
@@ -514,7 +546,7 @@ onBeforeUnmount(() => {
               <tr v-for="item in messages" :key="item.id">
                 <td class="font-mono">{{ item.id }}</td>
                 <td class="font-mono">{{ item.senderId ?? '—' }}</td>
-                <td class="font-mono">{{ item.msgType }}</td>
+                <td>{{ messageTypeText(item.msgType) }}</td>
                 <td class="msg-content">{{ item.content }}</td>
                 <td class="font-mono">{{ item.fileAssetId ?? '—' }}</td>
                 <td class="font-mono">{{ item.createdAt ?? '—' }}</td>
@@ -533,14 +565,13 @@ onBeforeUnmount(() => {
             </tbody>
           </table>
         </div>
-        <p v-else class="empty-hint">填写 conversationId 后点击「拉取消息」。</p>
+        <p v-else class="state-empty">填写会话编号后点击「拉取消息」。</p>
       </section>
 
-      <section class="card panel" aria-labelledby="send-title">
+      <section class="card ui-card panel" aria-labelledby="send-title">
         <h2 id="send-title" class="panel-title">发送消息</h2>
         <p class="panel-desc">
-          POST /api/chat/conversations/{id}/messages：msgType=FILE 时校验 fileAssetId 并返回 fileUrl，其余类型只返回
-          messageId。
+          输入内容并选择类型（文字、文件、系统提示）后发送。
         </p>
 
         <div v-if="sendError" class="error-banner" role="alert">
@@ -550,15 +581,15 @@ onBeforeUnmount(() => {
         <div v-if="sendResult" class="send-result" role="status">
           <dl class="meta-grid">
             <div class="meta-item">
-              <dt>messageId</dt>
+              <dt>消息编号</dt>
               <dd class="font-mono">{{ sendResult.messageId }}</dd>
             </div>
             <div class="meta-item">
-              <dt>fileAssetId</dt>
+              <dt>附件编号</dt>
               <dd class="font-mono">{{ sendResult.fileAssetId ?? '—' }}</dd>
             </div>
             <div v-if="sendResult.fileUrl" class="meta-item meta-item--wide">
-              <dt>fileUrl（300 秒有效）</dt>
+              <dt>下载链接（300 秒内有效）</dt>
               <dd>
                 <a class="download-link" :href="sendResult.fileUrl" target="_blank" rel="noopener"
                   >下载文件</a
@@ -571,33 +602,33 @@ onBeforeUnmount(() => {
         <form class="stack-form" @submit.prevent="handleSendMessage">
           <div class="field-row">
             <div class="field">
-              <label class="field-label" for="send-sender">senderId（可空，默认 1）</label>
-              <input id="send-sender" v-model="senderId" class="field-input" type="number" min="1" />
+              <label class="field-label" for="send-sender">发送人编号（可空，默认 1）</label>
+              <input id="send-sender" v-model="senderId" class="field-input ui-input" type="number" min="1" />
             </div>
             <div class="field">
-              <label class="field-label" for="send-type">msgType</label>
+              <label class="field-label" for="send-type">消息类型</label>
               <BaseSelect id="send-type" v-model="msgType" :options="messageTypeOptions" />
             </div>
           </div>
           <div class="field">
-            <label class="field-label" for="send-content">content（FILE 可空）</label>
+            <label class="field-label" for="send-content">内容（文件消息可空）</label>
             <textarea
               id="send-content"
               v-model="content"
-              class="field-input field-textarea"
+              class="field-input field-textarea ui-textarea"
               rows="3"
               aria-label="消息文本内容"
             ></textarea>
           </div>
           <div v-if="msgType === 'FILE'" class="field">
-            <label class="field-label" for="send-file">fileAssetId</label>
+            <label class="field-label" for="send-file">附件编号</label>
             <input
               id="send-file"
               v-model="fileAssetId"
-              class="field-input"
+              class="field-input ui-input"
               type="number"
               min="1"
-              aria-label="FILE 消息附件 ID"
+              aria-label="文件消息附件编号"
             />
           </div>
           <div class="form-actions">
@@ -610,14 +641,13 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="two-col">
-      <section class="card panel" aria-labelledby="ws-title">
+      <section class="card ui-card panel" aria-labelledby="ws-title">
         <div class="panel-head">
-          <h2 id="ws-title" class="panel-title">WebSocket 实时通知</h2>
-          <span class="status-badge" :class="`ws-status--${wsStatus}`">{{ wsStatus }}</span>
+          <h2 id="ws-title" class="panel-title">实时推送</h2>
+          <span class="status-badge" :class="`ws-status--${wsStatus}`">{{ wsStatusText(wsStatus) }}</span>
         </div>
         <p class="panel-desc">
-          ws://host/ws/notify：连接后自动发送 subscribe
-          /topic/conversation/{conversationId}；收到会话新消息的 JSON 推送。
+          连接后自动订阅当前会话，新消息会自动出现在列表中。
         </p>
 
         <div v-if="wsError" class="error-banner" role="alert">
@@ -635,7 +665,7 @@ onBeforeUnmount(() => {
           >
         </div>
 
-        <p v-if="!wsEvents.length" class="empty-hint">暂无推送事件。连接后在「发送消息」发一条消息即可看到推送。</p>
+        <p v-if="!wsEvents.length" class="state-empty">暂无推送事件，连接后发送一条消息即可看到实时推送。</p>
         <ul v-else class="ws-events">
           <li v-for="(event, index) in wsEvents" :key="`${event.time}-${index}`" class="ws-event">
             <span class="font-mono ws-time">{{ event.time }}</span>
@@ -644,10 +674,10 @@ onBeforeUnmount(() => {
         </ul>
       </section>
 
-      <section class="card panel" aria-labelledby="read-title">
+      <section class="card ui-card panel" aria-labelledby="read-title">
         <h2 id="read-title" class="panel-title">标记已读</h2>
         <p class="panel-desc">
-          PUT /api/chat/conversations/{id}/read：仅推进演示用户 userId=1 的已读游标（GREATEST 取较大值）。
+          仅推进演示用户的已读游标，取较大值。
         </p>
 
         <div v-if="markError" class="error-banner" role="alert">
@@ -655,20 +685,20 @@ onBeforeUnmount(() => {
           <span>{{ markError.message }}</span>
         </div>
         <div v-if="markResult" class="success-banner" role="status">
-          已读已推进：status=<span class="font-mono">{{ markResult.status }}</span>
+          已读已推进。
         </div>
 
         <form class="stack-form" @submit.prevent="handleMarkRead">
           <div class="field">
-            <label class="field-label" for="mark-msg">msgId（复用上方 conversationId）</label>
+            <label class="field-label" for="mark-msg">消息编号（复用上方会话编号）</label>
             <input
               id="mark-msg"
               v-model="markMsgId"
-              class="field-input"
+              class="field-input ui-input"
               type="number"
               min="1"
               required
-              aria-label="已读游标消息 ID"
+              aria-label="已读游标消息编号"
             />
           </div>
           <div class="form-actions">
@@ -684,26 +714,10 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .chat-view {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
+  min-width: 0;
 }
 
-.page-header {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.page-title {
-  color: var(--color-text);
-  font-size: 22px;
-  font-weight: 700;
-}
-
-.page-subtitle,
 .panel-desc,
-.empty-hint,
 .form-hint,
 .muted {
   color: var(--color-text-muted);
@@ -722,7 +736,6 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding: 20px;
   min-width: 0;
 }
 
@@ -765,19 +778,6 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 
-.field-input {
-  width: 100%;
-  min-height: 38px;
-  padding: 8px 12px;
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  background: var(--color-card);
-  color: var(--color-text);
-  transition:
-    border-color var(--transition-base),
-    box-shadow var(--transition-base);
-}
-
 .field-textarea {
   min-height: 84px;
   resize: vertical;
@@ -786,16 +786,6 @@ onBeforeUnmount(() => {
 
 .field-input--compact {
   width: 180px;
-}
-
-.field-input:hover {
-  border-color: var(--color-text-muted);
-}
-
-.field-input:focus-visible {
-  outline: var(--focus-ring-width) solid var(--focus-ring-color);
-  outline-offset: var(--focus-ring-offset);
-  border-color: var(--color-primary);
 }
 
 .form-actions {
@@ -885,17 +875,8 @@ onBeforeUnmount(() => {
   overflow-x: auto;
 }
 
-.dense-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-}
-
 .dense-table th,
 .dense-table td {
-  padding: 6px 8px;
-  border-bottom: 1px solid var(--color-border);
-  text-align: left;
   white-space: nowrap;
 }
 
@@ -903,17 +884,6 @@ onBeforeUnmount(() => {
   white-space: normal;
   word-break: break-word;
   min-width: 120px;
-}
-
-.dense-table th {
-  color: var(--color-text-muted);
-  font-size: 11px;
-  font-weight: 600;
-  background: var(--color-background);
-}
-
-.dense-table tbody tr:hover {
-  background: #f8fafc;
 }
 
 .row-actions {
@@ -1020,10 +990,6 @@ onBeforeUnmount(() => {
 
   .field-input--compact {
     width: 100%;
-  }
-
-  .panel {
-    padding: 16px;
   }
 }
 </style>

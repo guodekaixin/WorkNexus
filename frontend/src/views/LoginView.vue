@@ -139,7 +139,7 @@ async function handleDemo() {
         </ul>
       </aside>
 
-      <section class="login-card card" aria-labelledby="login-title">
+      <section class="login-card card ui-card" aria-labelledby="login-title">
       <header class="login-brand">
         <span class="brand-mark" aria-hidden="true">W</span>
         <div class="login-heading">
@@ -160,7 +160,7 @@ async function handleDemo() {
         顶级账户拥有系统最高权限，包括顶级控制台；每个系统只能创建一次。
       </p>
 
-      <div v-if="error" class="error-banner" role="alert" aria-live="assertive">
+      <div v-if="error" class="error-banner state-error" role="alert" aria-live="assertive">
         <span v-if="error.code" class="error-code font-mono">{{ error.code }}</span>
         <span class="error-message">{{ error.message }}</span>
       </div>
@@ -172,7 +172,7 @@ async function handleDemo() {
             id="username"
             ref="usernameInput"
             v-model="username"
-            class="field-input"
+            class="field-input ui-input"
             type="text"
             name="username"
             autocomplete="username"
@@ -188,7 +188,7 @@ async function handleDemo() {
             id="password"
             ref="passwordInput"
             v-model="password"
-            class="field-input"
+            class="field-input ui-input"
             type="password"
             name="password"
             :autocomplete="setupMode ? 'new-password' : 'current-password'"
@@ -205,7 +205,7 @@ async function handleDemo() {
             id="realName"
             ref="realNameInput"
             v-model="realName"
-            class="field-input"
+            class="field-input ui-input"
             type="text"
             name="realName"
             autocomplete="name"
@@ -222,7 +222,7 @@ async function handleDemo() {
           }}
         </p>
 
-        <button class="login-button" type="submit" :disabled="loading" :aria-busy="loading">
+        <button class="btn btn-primary login-button" type="submit" :disabled="loading" :aria-busy="loading">
           {{
             setupMode
               ? loading
@@ -241,7 +241,7 @@ async function handleDemo() {
         </div>
 
         <button
-          class="demo-button"
+          class="btn demo-button"
           type="button"
           :disabled="loading || initialized === true"
           :aria-describedby="initialized === true ? 'demo-disabled-note' : null"

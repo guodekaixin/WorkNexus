@@ -116,7 +116,7 @@ onMounted(loadTasks)
         v-for="card in cards"
         :key="card.key"
         type="button"
-        class="card count-card"
+        class="card ui-card count-card"
         :class="{ active: filter === card.key, danger: card.danger }"
         @click="filter = filter === card.key ? 'ALL' : card.key"
       >
@@ -128,7 +128,7 @@ onMounted(loadTasks)
     <div v-if="notice" class="f6-notice">{{ notice }}</div>
     <div v-if="error" class="state-error">{{ error }}</div>
 
-    <section class="card list-card">
+    <section class="card ui-card list-card">
       <div class="list-head">
         <h2>任务清单</h2>
         <div class="row">
@@ -165,16 +165,16 @@ onMounted(loadTasks)
       </div>
     </section>
 
-    <section v-if="activeAction" class="card action-card" role="dialog" aria-label="任务操作">
+    <section v-if="activeAction" class="card ui-card action-card" role="dialog" aria-label="任务操作">
       <h2>{{ activeAction.kind === 'progress' ? '更新进度' : '提交回执' }}</h2>
       <div class="action-body">
         <label class="f6-label">
           进度（0-100）
-          <input v-model.number="progressInput" class="f6-input" type="number" min="0" max="100" />
+          <input v-model.number="progressInput" class="f6-input ui-input" type="number" min="0" max="100" />
         </label>
         <label v-if="activeAction.kind === 'receipt'" class="f6-label">
           回执说明
-          <textarea v-model="receiptInput" class="f6-input f6-textarea" rows="3" placeholder="填写完成情况或阻碍说明" />
+          <textarea v-model="receiptInput" class="f6-input f6-textarea ui-textarea" rows="3" placeholder="填写完成情况或阻碍说明" />
         </label>
       </div>
       <div v-if="actionError" class="state-error">{{ actionError }}</div>
@@ -202,6 +202,16 @@ onMounted(loadTasks)
   padding: var(--space-4);
   text-align: left;
   cursor: pointer;
+  transition:
+    border-color var(--transition-base),
+    background-color var(--transition-base),
+    box-shadow var(--transition-base);
+}
+.count-card:hover {
+  border-color: var(--color-border-strong);
+}
+.count-card:focus-visible {
+  border-color: var(--color-primary);
 }
 .count-card.active {
   border-color: var(--color-primary);

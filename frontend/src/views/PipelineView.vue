@@ -9,6 +9,47 @@ const activeTab = ref(route.query.tab === 'reviews' ? 'reviews' : 'tasks')
 
 const STEPS = ['PARSE', 'RECONSTRUCT', 'VALIDATE', 'CLASSIFY', 'ARCHIVE']
 const TERMINAL_STATUSES = ['DONE', 'FAILED', 'MANUAL_REVIEW']
+const STEP_LABELS = {
+  PARSE: '解析',
+  RECONSTRUCT: '重构',
+  VALIDATE: '校验',
+  CLASSIFY: '分类',
+  ARCHIVE: '归档',
+}
+const STATUS_LABELS = {
+  PENDING: '待处理',
+  QUEUED: '排队中',
+  PARSING: '解析中',
+  AGENT_RECONSTRUCTING: '智能重构中',
+  VALIDATING: '校验中',
+  CLASSIFYING: '分类中',
+  AGENT_HANDLING: '智能补救中',
+  ARCHIVED: '已归档',
+  RUNNING: '运行中',
+  IN_PROGRESS: '运行中',
+  DONE: '已完成',
+  FAILED: '失败',
+  MANUAL_REVIEW: '待人工复核',
+  CANCELLED: '已取消',
+  CANCELED: '已取消',
+}
+
+function stepLabel(step) {
+  return STEP_LABELS[step] || step || '-'
+}
+
+function statusLabel(status) {
+  if (status === null || status === undefined || status === '') return '-'
+  return STATUS_LABELS[String(status).toUpperCase()] || status
+}
+
+function taskDocId(task) {
+  return task && task.documentId !== undefined && task.documentId !== null ? task.documentId : '-'
+}
+
+function taskDataRecordId(task) {
+  return task && task.dataRecordId !== undefined && task.dataRecordId !== null ? task.dataRecordId : '-'
+}
 
 const loading = ref(false)
 const error = ref(null)
@@ -71,7 +112,7 @@ async function handleResume(task) {
   try {
     const result = await resumePipeline(task.taskId)
     const steps = Array.isArray(result && result.completedSteps) ? result.completedSteps.length : 0
-    notice.value = `任务 ${task.taskId} 已从断点继续，当前状态 ${(result && result.status) || '-'}，已完成 ${steps} 步。`
+    notice.value = `任务 ${task.taskId} 已从断点继续，当前状态 ${statusLabel(result && result.status)}，已完成 ${steps} 步。`
     await loadTasks()
   } catch (cause) {
     error.value = describeError(cause)
@@ -87,29 +128,29 @@ onMounted(loadTasks)
   <div class="page-shell f61-pipeline">
     <header class="page-head">
       <h1 class="page-title">流水线</h1>
-      <p class="page-subtitle">查看处理任务进度与断点续跑，处理人工复核改判与 Agent 建议采纳。</p>
+      <p class="page-subtitle">查看处理任务进度与断点续跑，处理人工复核改判与智能体建议采纳。</p>
     </header>
 
-    <div class="tabs" role="tablist">
+    <div class="tabs ui-tabs" role="tablist">
       <button
         type="button"
-        class="tab-btn"
-        :class="{ active: activeTab === 'tasks' }"
+        class="tab-btn ui-tabs-item"
+        :class="{ active: activeTab === 'tasks', 'is-active': activeTab === 'tasks' }"
         @click="activeTab = 'tasks'"
       >
         处理任务
       </button>
       <button
         type="button"
-        class="tab-btn"
-        :class="{ active: activeTab === 'reviews' }"
+        class="tab-btn ui-tabs-item"
+        :class="{ active: activeTab === 'reviews', 'is-active': activeTab === 'reviews' }"
         @click="activeTab = 'reviews'"
       >
         人工复核
       </button>
     </div>
 
-    <section v-if="activeTab === 'tasks'" class="card list-card">
+    <section v-if="activeTab === 'tasks'" class="card ui-card list-card">
       <div class="list-head">
         <h2>处理任务</h2>
         <button type="button" class="btn btn-ghost" :disabled="loading" @click="loadTasks">
@@ -127,11 +168,11 @@ onMounted(loadTasks)
           <div class="task-main">
             <div class="row task-title-row">
               <span class="mono task-id">{{ task.taskId }}</span>
-              <span class="badge" :class="statusClass(task.status)">{{ task.status || '-' }}</span>
+              <span class="badge" :class="statusClass(task.status)">{{ statusLabel(task.status) }}</span>
             </div>
             <div class="row task-meta muted">
-              <span>文档：{{ task.documentId ?? '-' }}</span>
-              <span>数据记录：{{ task.dataRecordId ?? '-' }}</span>
+              <span>文档编号：{{ taskDocId(task) }}</span>
+              <span>数据记录编号：{{ taskDataRecordId(task) }}</span>
             </div>
             <div class="step-chips" aria-label="已完成步骤">
               <span
@@ -140,7 +181,7 @@ onMounted(loadTasks)
                 class="chip step-chip"
                 :class="{ 'step-chip--done': completedSet(task).has(step) }"
               >
-                {{ step }}
+                {{ stepLabel(step) }}
               </span>
             </div>
             <div class="row task-meta muted">
@@ -180,29 +221,7 @@ onMounted(loadTasks)
   min-width: 0;
 }
 .tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
   margin-bottom: var(--space-4);
-}
-.tab-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 34px;
-  padding: 0 12px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-card);
-  color: var(--color-text-secondary);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-}
-.tab-btn.active {
-  border-color: var(--color-primary);
-  background: var(--color-accent-soft);
-  color: var(--color-primary);
 }
 .list-card {
   padding: var(--space-4);
@@ -241,6 +260,10 @@ onMounted(loadTasks)
   padding: var(--space-3);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
+  transition: border-color var(--transition-base);
+}
+.task-row:hover {
+  border-color: var(--color-border-strong);
 }
 .task-main {
   flex: 1 1 320px;

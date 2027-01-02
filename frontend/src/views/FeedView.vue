@@ -312,15 +312,15 @@ onMounted(() => {
 </script>
 
 <template>
-  <section class="feed-view">
-    <header class="page-header">
+  <section class="page-shell feed-view">
+    <header class="page-head">
       <h1 class="page-title">动态</h1>
       <p class="page-subtitle">分享进展、发起讨论，@ 同事可提醒对方查看</p>
     </header>
 
     <div class="feed-layout">
       <div class="feed-main">
-        <section class="card panel assistant-bar" aria-label="让助手帮你处理">
+        <section class="card ui-card panel assistant-bar" aria-label="让助手帮你处理">
           <div class="assistant-bar-head">
             <h2 class="panel-title">让助手帮你处理</h2>
             <p class="panel-desc">输入一句话，交给智能体助手整理、分类并给出可确认的结果</p>
@@ -328,7 +328,7 @@ onMounted(() => {
           <div class="row assistant-bar-row">
             <input
               v-model="assistantPrompt"
-              class="field-input assistant-bar-input"
+              class="field-input ui-input assistant-bar-input"
               type="text"
               placeholder="例如：帮我整理这份周报里的待办事项"
               aria-label="交给助手处理的内容"
@@ -345,7 +345,7 @@ onMounted(() => {
           </div>
         </section>
 
-        <section class="card panel" aria-labelledby="feed-compose-title">
+        <section class="card ui-card panel" aria-labelledby="feed-compose-title">
           <div class="panel-head">
             <div>
               <h2 id="feed-compose-title" class="panel-title">发布动态</h2>
@@ -373,7 +373,7 @@ onMounted(() => {
               <input
                 id="feed-title"
                 v-model="form.title"
-                class="field-input"
+                class="field-input ui-input"
                 type="text"
                 maxlength="200"
                 required
@@ -384,7 +384,7 @@ onMounted(() => {
               <textarea
                 id="feed-content"
                 v-model="form.content"
-                class="field-input field-textarea"
+                class="field-input field-textarea ui-textarea"
                 rows="4"
                 required
               ></textarea>
@@ -399,7 +399,7 @@ onMounted(() => {
                     name="feed-visibility"
                     :value="option.value"
                   />
-                  <span><span class="font-mono">{{ option.value }}</span> {{ option.label }}</span>
+                  <span>{{ option.label }}</span>
                 </label>
               </div>
             </fieldset>
@@ -411,7 +411,7 @@ onMounted(() => {
           </form>
         </section>
 
-        <section class="card panel filter-panel" aria-label="筛选动态">
+        <section class="card ui-card panel filter-panel" aria-label="筛选动态">
           <div class="chip-row">
             <button
               type="button"
@@ -438,7 +438,7 @@ onMounted(() => {
           <div class="search-row">
             <input
               v-model="keywordInput"
-              class="field-input"
+              class="field-input ui-input"
               type="search"
               placeholder="搜索标题或正文"
               aria-label="搜索动态关键词"
@@ -458,10 +458,10 @@ onMounted(() => {
             <span>{{ actionError.message }}</span>
           </div>
 
-          <p v-if="postsLoading" class="card loading-hint state-loading">加载中...</p>
+          <p v-if="postsLoading" class="card ui-card loading-hint state-loading">加载中...</p>
           <template v-else>
-            <p v-if="!posts.length" class="card empty-card state-empty">还没有动态，发布第一条吧</p>
-            <article v-for="post in posts" :key="post.id" class="card post-card">
+            <p v-if="!posts.length" class="card ui-card empty-card state-empty">还没有动态，发布第一条吧</p>
+            <article v-for="post in posts" :key="post.id" class="card ui-card post-card">
               <header class="post-head">
                 <div class="post-meta">
                   <span class="post-author">{{ post.authorName || '-' }}</span>
@@ -550,7 +550,7 @@ onMounted(() => {
                   <div class="comment-compose">
                     <textarea
                       v-model="commentStates[post.id].input"
-                      class="field-input comment-input"
+                      class="field-input ui-textarea comment-input"
                       rows="2"
                       placeholder="输入 @用户名 可提醒同事"
                       aria-label="评论内容"
@@ -572,7 +572,7 @@ onMounted(() => {
       </div>
 
       <aside class="feed-side">
-        <section class="card panel" aria-labelledby="feed-topics-title">
+        <section class="card ui-card panel" aria-labelledby="feed-topics-title">
           <h2 id="feed-topics-title" class="panel-title">话题概览</h2>
           <div v-if="topicsError" class="error-banner state-error" role="alert">
             <span v-if="topicsError.code" class="error-code font-mono">{{ topicsError.code }}</span>
@@ -597,12 +597,12 @@ onMounted(() => {
           </ul>
         </section>
 
-        <section class="card panel" aria-labelledby="feed-notice-title">
+        <section class="card ui-card panel" aria-labelledby="feed-notice-title">
           <h2 id="feed-notice-title" class="panel-title">发布须知</h2>
           <ul class="notice-list">
-            <li><strong>COMPANY 全员可见</strong>：所有登录同事均可见。</li>
-            <li><strong>DEPT 本部门树可见</strong>：仅本部门及下级部门同事可见。</li>
-            <li><strong>PRIVATE 仅自己可见</strong>：只有作者本人可见。</li>
+            <li><strong>全员可见</strong>：所有登录同事均可见。</li>
+            <li><strong>本部门树可见</strong>：仅本部门及下级部门同事可见。</li>
+            <li><strong>仅自己可见</strong>：只有作者本人可见。</li>
             <li>评论中输入 @用户名 会向被提及的同事写入一条通知。</li>
           </ul>
         </section>
@@ -612,25 +612,6 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.feed-view {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-}
-
-.page-header {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.page-title {
-  color: var(--color-text);
-  font-size: 22px;
-  font-weight: 700;
-}
-
-.page-subtitle,
 .panel-desc,
 .empty-hint {
   color: var(--color-text-muted);

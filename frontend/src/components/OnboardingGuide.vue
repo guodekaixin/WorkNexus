@@ -92,7 +92,7 @@ onBeforeUnmount(() => {
     <div v-if="visible" class="guide-overlay">
       <div
         ref="dialogRef"
-        class="guide-dialog"
+        class="card ui-card guide-dialog"
         role="dialog"
         aria-modal="true"
         aria-labelledby="onboarding-title"
@@ -103,7 +103,7 @@ onBeforeUnmount(() => {
             v-for="(step, index) in steps"
             :key="step.key"
             type="button"
-            class="guide-step"
+            class="ui-card guide-step"
             @click="go(step.to)"
           >
             <span class="guide-step-index" aria-hidden="true">{{ index + 1 }}</span>
@@ -117,7 +117,7 @@ onBeforeUnmount(() => {
           <button type="button" class="btn btn-primary guide-primary" @click="close">
             开始使用
           </button>
-          <button type="button" class="guide-skip" @click="close">跳过</button>
+          <button type="button" class="btn btn-ghost guide-skip" @click="close">跳过</button>
         </div>
       </div>
     </div>
@@ -177,9 +177,9 @@ onBeforeUnmount(() => {
   color: var(--color-text);
   text-align: left;
   transition:
-    border-color var(--transition-fast),
-    background-color var(--transition-fast),
-    box-shadow var(--transition-fast);
+    border-color var(--transition-base),
+    background-color var(--transition-base),
+    box-shadow var(--transition-base);
 }
 
 .guide-step:hover {

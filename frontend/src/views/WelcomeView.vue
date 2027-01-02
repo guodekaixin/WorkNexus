@@ -84,8 +84,8 @@ onMounted(async () => {
         </span>
       </a>
       <nav class="topbar-actions" aria-label="快捷入口">
-        <button class="topbar-link" type="button" @click="scrollToFeatures">了解系统</button>
-        <button class="topbar-cta" type="button" @click="goTo('/login')">进入登录</button>
+        <button class="btn btn-ghost topbar-link" type="button" @click="scrollToFeatures">了解系统</button>
+        <button class="btn topbar-cta" type="button" @click="goTo('/login')">进入登录</button>
       </nav>
     </header>
 
@@ -103,10 +103,10 @@ onMounted(async () => {
           让企业内部的沟通、知识与协作在同一个工作台里高效流动。
         </p>
         <div class="hero-actions">
-          <button class="hero-primary" type="button" :disabled="!stateLoaded" @click="goTo(primaryCta.to)">
+          <button class="btn btn-primary hero-primary" type="button" :disabled="!stateLoaded" @click="goTo(primaryCta.to)">
             {{ primaryCta.label }}
           </button>
-          <button class="hero-secondary" type="button" @click="scrollToFeatures">
+          <button class="btn hero-secondary" type="button" @click="scrollToFeatures">
             查看功能介绍
           </button>
         </div>
@@ -119,7 +119,7 @@ onMounted(async () => {
         </div>
 
         <ul class="feature-grid">
-          <li v-for="item in features" :key="item.title" class="feature-card">
+          <li v-for="item in features" :key="item.title" class="ui-card feature-card">
             <span class="feature-icon" aria-hidden="true">
               <svg v-if="item.icon === 'community'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M17 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
@@ -161,7 +161,7 @@ onMounted(async () => {
         </ul>
       </section>
 
-      <section class="cta-panel" aria-labelledby="cta-title">
+      <section class="ui-card cta-panel" aria-labelledby="cta-title">
         <div class="cta-copy">
           <h2 id="cta-title" class="cta-title">
             {{ initialized ? '欢迎回来' : '准备好开启你的 WorkNexus 了吗？' }}
@@ -175,10 +175,10 @@ onMounted(async () => {
           </p>
         </div>
         <div class="cta-actions">
-          <button class="cta-primary" type="button" :disabled="!stateLoaded" @click="goTo(primaryCta.to)">
+          <button class="btn btn-primary cta-primary" type="button" :disabled="!stateLoaded" @click="goTo(primaryCta.to)">
             {{ primaryCta.label }}
           </button>
-          <button v-if="initialized === false" class="cta-secondary" type="button" @click="goTo('/login')">
+          <button v-if="initialized === false" class="btn cta-secondary" type="button" @click="goTo('/login')">
             已有账户？进入登录
           </button>
         </div>
