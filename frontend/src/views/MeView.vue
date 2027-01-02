@@ -7,6 +7,7 @@ import {
   getTags, createTag, deleteTag,
   getDatasetSummary, freezeHoldout, unfreezeHoldout,
 } from '../api/consoleContent'
+import BaseSelect from '../components/ui/BaseSelect.vue'
 
 const TIER_LABELS = { TOP: '顶级', UPPER: '上级', LOWER: '下级' }
 
@@ -19,6 +20,10 @@ const notice = ref('')
 const phoneBusy = ref(false)
 
 const categories = ref([])
+const categoryParentOptions = computed(() => [
+  { value: '', label: '作为根分类' },
+  ...categories.value.map((cat) => ({ value: String(cat.id), label: cat.name })),
+])
 const tags = ref([])
 const dataset = ref({ total: 0, holdout: 0, frozen: 0, runs: [] })
 const categoryName = ref('')
@@ -230,10 +235,13 @@ onMounted(loadMe)
             <h2>分类树维护</h2>
             <div class="row form-row">
               <input v-model="categoryName" class="f6-input" type="text" maxlength="64" placeholder="新分类名称" />
-              <select v-model="categoryParent" class="f6-input" aria-label="父分类">
-                <option value="">作为根分类</option>
-                <option v-for="cat in categories" :key="cat.id" :value="String(cat.id)">{{ cat.name }}</option>
-              </select>
+              <BaseSelect
+                v-model="categoryParent"
+                class="form-row-select"
+                :options="categoryParentOptions"
+                aria-label="父分类"
+                placeholder="作为根分类"
+              />
               <button type="button" class="btn btn-primary" :disabled="adminBusy" @click="addCategory">新增</button>
             </div>
             <div v-if="categories.length === 0" class="state-empty">暂无分类。</div>
@@ -391,6 +399,11 @@ onMounted(loadMe)
 }
 .form-row .f6-input {
   flex: 1 1 120px;
+}
+.form-row .form-row-select {
+  flex: 1 1 120px;
+  width: auto;
+  min-width: 120px;
 }
 .admin-list {
   display: flex;

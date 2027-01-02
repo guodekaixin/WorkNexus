@@ -18,6 +18,7 @@ import {
   reviseResult,
   submitWork,
 } from '../api/assistant'
+import BaseSelect from '../components/ui/BaseSelect.vue'
 
 const MAX_INPUT_LENGTH = 10000
 const MAX_CATEGORY_NAME_LENGTH = 64
@@ -124,6 +125,16 @@ const sessionsLoading = ref(false)
 const sessionsError = ref(null)
 const creatingSession = ref(false)
 const currentSessionId = ref(null)
+
+const sessionOptions = computed(() => {
+  if (!sessions.value.length) {
+    return [{ value: '', label: '暂无会话' }]
+  }
+  return sessions.value.map((item) => ({
+    value: item.id,
+    label: `${item.title || '新会话'} · ${formatTime(item.updatedAt || item.createdAt)}`,
+  }))
+})
 
 async function loadSessions(silent = false) {
   if (!silent) {
@@ -241,8 +252,11 @@ async function selectSession(id) {
   await loadSessionDetail(id)
 }
 
-function handleSessionSelect(event) {
-  const raw = event && event.target ? event.target.value : ''
+function handleSessionSelect(selected) {
+  let raw = selected
+  if (raw && typeof raw === 'object' && 'target' in raw) {
+    raw = raw.target ? raw.target.value : ''
+  }
   if (raw === '' || raw === null || raw === undefined) return
   const num = Number(raw)
   selectSession(Number.isFinite(num) ? num : raw)
@@ -500,6 +514,13 @@ const rejectOpenId = ref(null)
 const rejectReason = ref('')
 
 const categories = ref([])
+const categoryOptions = computed(() => [
+  { value: '', label: '请选择分类' },
+  ...categories.value.map((category) => ({
+    value: String(category.id),
+    label: category.name,
+  })),
+])
 const categoriesLoading = ref(false)
 const categoriesLoaded = ref(false)
 const categoriesError = ref(null)
@@ -871,18 +892,15 @@ onMounted(async () => {
       <div class="chat-column">
         <div class="card session-switcher">
           <label class="session-switcher-label" for="assistant-session-select">会话</label>
-          <select
+          <BaseSelect
             id="assistant-session-select"
-            class="session-select"
-            :value="currentSessionId === null ? '' : currentSessionId"
+            class="session-select-ui"
+            :model-value="currentSessionId === null ? '' : currentSessionId"
+            :options="sessionOptions"
             :disabled="!sessions.length"
+            :placeholder="sessions.length ? '请选择' : '暂无会话'"
             @change="handleSessionSelect"
-          >
-            <option v-if="!sessions.length" value="">暂无会话</option>
-            <option v-for="item in sessions" :key="item.id" :value="item.id">
-              {{ item.title || '新会话' }} · {{ formatTime(item.updatedAt || item.createdAt) }}
-            </option>
-          </select>
+          />
           <button
             type="button"
             class="btn btn-ghost btn-small"
@@ -1019,17 +1037,13 @@ onMounted(async () => {
                               />
                               <span>选择已有分类</span>
                             </label>
-                            <select
+                            <BaseSelect
                               v-model="reviseForm.categoryId"
-                              class="inline-field"
+                              :options="categoryOptions"
                               :disabled="reviseForm.mode !== 'existing' || !categories.length"
                               aria-label="选择已有分类"
-                            >
-                              <option value="">请选择分类</option>
-                              <option v-for="category in categories" :key="category.id" :value="String(category.id)">
-                                {{ category.name }}
-                              </option>
-                            </select>
+                              placeholder="请选择分类"
+                            />
                             <p v-if="categoriesLoading" class="inline-hint">分类加载中...</p>
                             <p v-else-if="categoriesError" class="inline-hint">
                               分类加载失败：{{ categoriesError.message }}
@@ -1515,6 +1529,12 @@ onMounted(async () => {
   flex-shrink: 0;
   color: var(--color-text-muted);
   font-size: 12px;
+}
+
+.session-switcher .session-select-ui {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
 }
 
 .session-select {

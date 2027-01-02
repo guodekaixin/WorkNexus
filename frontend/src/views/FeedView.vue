@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   createComment,
@@ -10,6 +10,7 @@ import {
   likePost,
   unlikePost,
 } from '../api/forum'
+import BaseSelect from '../components/ui/BaseSelect.vue'
 
 const router = useRouter()
 
@@ -58,6 +59,10 @@ function formatTime(value) {
 
 // Topics and filters
 const topics = ref([])
+const topicOptions = computed(() => [
+  { value: '', label: '不选话题' },
+  ...topics.value.map((topic) => ({ value: topic.id, label: topic.name })),
+])
 const topicsError = ref(null)
 const activeTopicId = ref(null)
 const keywordInput = ref('')
@@ -356,12 +361,12 @@ onMounted(() => {
           <form class="stack-form" @submit.prevent="handleCreate">
             <div class="field">
               <label class="field-label" for="feed-topic">话题</label>
-              <select id="feed-topic" v-model="form.topicId" class="field-input">
-                <option value="">不选话题</option>
-                <option v-for="topic in topics" :key="topic.id" :value="topic.id">
-                  {{ topic.name }}
-                </option>
-              </select>
+              <BaseSelect
+                id="feed-topic"
+                v-model="form.topicId"
+                :options="topicOptions"
+                placeholder="不选话题"
+              />
             </div>
             <div class="field">
               <label class="field-label" for="feed-title">标题</label>

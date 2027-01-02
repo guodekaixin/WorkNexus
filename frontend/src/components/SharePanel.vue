@@ -11,6 +11,12 @@ import {
   viewDocument,
 } from '../api/documents'
 import { authStore } from '../stores/auth'
+import BaseSelect from './ui/BaseSelect.vue'
+
+const mineBoxOptions = [
+  { value: '', label: '收到（默认）' },
+  { value: 'sent', label: '发出（sent）' },
+]
 
 const shareDocId = ref('')
 const shareTargetUserId = ref('')
@@ -406,10 +412,14 @@ onMounted(() => {
         </div>
         <div class="field">
           <label class="field-label" for="mine-box">查询范围</label>
-          <select id="mine-box" v-model="mineBox" class="field-input field-input--compact">
-            <option value="">收到（默认）</option>
-            <option value="sent">发出（sent）</option>
-          </select>
+          <BaseSelect
+            id="mine-box"
+            v-model="mineBox"
+            class="field-input--compact"
+            :options="mineBoxOptions"
+            placeholder="收到（默认）"
+            compact
+          />
         </div>
         <div class="field">
           <label class="field-label" for="action-user">操作人用户编号</label>

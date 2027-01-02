@@ -9,8 +9,13 @@ import {
   setConsoleUserStatus,
 } from '../api/console'
 import EvalPanel from '../components/EvalPanel.vue'
+import BaseSelect from '../components/ui/BaseSelect.vue'
 
 const TIER_LABELS = { TOP: '顶级', UPPER: '上级', LOWER: '下级' }
+const tierOptions = [
+  { value: 'UPPER', label: '上级（UPPER）' },
+  { value: 'LOWER', label: '下级（LOWER）' },
+]
 const STATUS_LABELS = { ACTIVE: '启用', DISABLED: '停用' }
 const APPROVAL_STATUS_LABELS = { PENDING: '待审批', APPROVED: '已通过', REJECTED: '已拒绝' }
 
@@ -363,10 +368,7 @@ onMounted(() => {
           </div>
           <div class="field">
             <label class="field-label" for="cu-tier">层级</label>
-            <select id="cu-tier" v-model="form.tier" class="field-input">
-              <option value="UPPER">上级（UPPER）</option>
-              <option value="LOWER">下级（LOWER）</option>
-            </select>
+            <BaseSelect id="cu-tier" v-model="form.tier" :options="tierOptions" />
           </div>
           <div class="field">
             <label class="field-label" for="cu-dept">部门 ID（可选）</label>

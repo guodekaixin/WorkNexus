@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 import { getMyFiles, getSharedWithMe, getDistributions, getAssistantOutputs } from '../api/library'
 import { createExport, confirmExport, cancelExport, listExports } from '../api/exports'
 import SharePanel from '../components/SharePanel.vue'
+import BaseSelect from '../components/ui/BaseSelect.vue'
 
 const route = useRoute()
 
@@ -20,6 +21,10 @@ const loading = ref(false)
 const error = ref(null)
 const data = ref({ files: [], shared: [], distributions: [], outputs: [] })
 
+const exportResourceOptions = [
+  { value: 'MY_FILES', label: '我的文件' },
+  { value: 'MY_TASKS', label: '我的待办' },
+]
 const exportResource = ref('MY_FILES')
 const exportPurpose = ref('')
 const exportBusy = ref(false)
@@ -168,10 +173,12 @@ onMounted(() => {
         </div>
       </div>
       <div class="export-controls">
-        <select v-model="exportResource" class="f6-input" aria-label="导出范围">
-          <option value="MY_FILES">我的文件</option>
-          <option value="MY_TASKS">我的待办</option>
-        </select>
+        <BaseSelect
+          v-model="exportResource"
+          class="export-select"
+          :options="exportResourceOptions"
+          aria-label="导出范围"
+        />
         <input
           v-model="exportPurpose"
           class="f6-input"
@@ -337,6 +344,10 @@ onMounted(() => {
 }
 .export-controls .f6-input:nth-child(2) {
   flex: 1 1 220px;
+}
+.export-controls .export-select {
+  flex: 0 0 auto;
+  width: 132px;
 }
 .f6-notice {
   margin-top: var(--space-3);

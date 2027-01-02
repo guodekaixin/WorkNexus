@@ -8,9 +8,12 @@ import {
   sendMessage,
   subscribeConversation,
 } from '../api/chat'
+import BaseSelect from '../components/ui/BaseSelect.vue'
 
 const CONVERSATION_TYPES = ['TASK', 'DOC', 'REVIEW', 'DIRECT']
 const MESSAGE_TYPES = ['TEXT', 'FILE', 'SYSTEM']
+const conversationTypeOptions = CONVERSATION_TYPES.map((value) => ({ value, label: value }))
+const messageTypeOptions = MESSAGE_TYPES.map((value) => ({ value, label: value }))
 
 const conversations = ref([])
 const convBusy = ref(false)
@@ -422,12 +425,7 @@ onBeforeUnmount(() => {
           <div class="field-row">
             <div class="field">
               <label class="field-label" for="new-type">type</label>
-              <select id="new-type" v-model="newType" class="field-input">
-                <option value="TASK">TASK</option>
-                <option value="DOC">DOC</option>
-                <option value="REVIEW">REVIEW</option>
-                <option value="DIRECT">DIRECT</option>
-              </select>
+              <BaseSelect id="new-type" v-model="newType" :options="conversationTypeOptions" />
             </div>
             <div class="field">
               <label class="field-label" for="new-ref">refId（可空）</label>
@@ -578,11 +576,7 @@ onBeforeUnmount(() => {
             </div>
             <div class="field">
               <label class="field-label" for="send-type">msgType</label>
-              <select id="send-type" v-model="msgType" class="field-input">
-                <option value="TEXT">TEXT</option>
-                <option value="FILE">FILE</option>
-                <option value="SYSTEM">SYSTEM</option>
-              </select>
+              <BaseSelect id="send-type" v-model="msgType" :options="messageTypeOptions" />
             </div>
           </div>
           <div class="field">

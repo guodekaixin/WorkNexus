@@ -10,9 +10,16 @@ import {
   submitReceipt,
   updateProgress,
 } from '../api/tasks'
+import BaseSelect from '../components/ui/BaseSelect.vue'
 
 const PUBLISH_MODES = ['BY_PERSON', 'BY_POSITION', 'BY_DEPT']
 const PROGRESS_STATUSES = ['TODO', 'DOING', 'DONE', 'BLOCKED']
+const publishModeOptions = [
+  { value: 'BY_PERSON', label: 'BY_PERSON（按人，targetIds 为用户 ID）' },
+  { value: 'BY_POSITION', label: 'BY_POSITION（按岗位，targetIds 为 positionId）' },
+  { value: 'BY_DEPT', label: 'BY_DEPT（按部门，targetIds 为 deptId）' },
+]
+const progressStatusOptions = PROGRESS_STATUSES.map((value) => ({ value, label: value }))
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
 const SAMPLE_ITEMS_JSON =
   '[{"key":"plan","title":"周计划","description":"提交周计划","sort":1,"due_at":"2026-12-27"},' +
@@ -715,11 +722,7 @@ function handleDownloadReport() {
           </div>
           <div class="field">
             <label class="field-label" for="publish-mode">mode</label>
-            <select id="publish-mode" v-model="publishMode" class="field-input">
-              <option value="BY_PERSON">BY_PERSON（按人，targetIds 为用户 ID）</option>
-              <option value="BY_POSITION">BY_POSITION（按岗位，targetIds 为 positionId）</option>
-              <option value="BY_DEPT">BY_DEPT（按部门，targetIds 为 deptId）</option>
-            </select>
+            <BaseSelect id="publish-mode" v-model="publishMode" :options="publishModeOptions" />
           </div>
         </div>
         <div class="field">
@@ -776,12 +779,7 @@ function handleDownloadReport() {
             </div>
             <div class="field">
               <label class="field-label" for="progress-status">status</label>
-              <select id="progress-status" v-model="progressStatus" class="field-input">
-                <option value="TODO">TODO</option>
-                <option value="DOING">DOING</option>
-                <option value="DONE">DONE</option>
-                <option value="BLOCKED">BLOCKED</option>
-              </select>
+              <BaseSelect id="progress-status" v-model="progressStatus" :options="progressStatusOptions" />
             </div>
           </div>
           <div class="field">

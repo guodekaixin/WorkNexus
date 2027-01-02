@@ -1,7 +1,13 @@
 <script setup>
 import { onMounted, ref } from 'vue'
 import { approveAgent, listReviews, submitReview } from '../api/reviews'
+import BaseSelect from './ui/BaseSelect.vue'
 
+const reviewStatusOptions = [
+  { value: 'PENDING', label: 'PENDING（待复核）' },
+  { value: 'HANDLED', label: 'HANDLED（已改判）' },
+  { value: 'APPROVED', label: 'APPROVED（已采纳 Agent）' },
+]
 const statusFilter = ref('PENDING')
 const items = ref([])
 const loading = ref(false)
@@ -111,16 +117,14 @@ onMounted(loadList)
     <div class="toolbar card">
       <div class="field">
         <label class="field-label" for="review-status">状态筛选</label>
-        <select
+        <BaseSelect
           id="review-status"
           v-model="statusFilter"
-          class="field-input field-input--compact"
+          class="field-input--compact"
+          :options="reviewStatusOptions"
+          compact
           @change="loadList"
-        >
-          <option value="PENDING">PENDING（待复核）</option>
-          <option value="HANDLED">HANDLED（已改判）</option>
-          <option value="APPROVED">APPROVED（已采纳 Agent）</option>
-        </select>
+        />
       </div>
       <button type="button" class="btn" :disabled="loading" @click="loadList">
         {{ loading ? '刷新中...' : '刷新列表' }}
