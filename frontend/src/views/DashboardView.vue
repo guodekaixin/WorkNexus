@@ -241,13 +241,124 @@ function badgeClass(action) {
   return 'badge--neutral'
 }
 
+const AUDIT_ACTION_LABELS = {
+  ACL_EXPIRE: '回收过期授权',
+  APPROVAL_DECIDE: '审批处理',
+  CLASSIFY: '文档分类',
+  CLASSIFY_UNCERTAIN: '分类待确认',
+  CROSS_SCOPE_READ: '跨范围查看',
+  DATA_EXPORT: '数据导出',
+  DISTRIBUTE: '下发文档',
+  DISTRIBUTE_DIRECTION_DENIED: '下发方向被拒绝',
+  DOCUMENT_VIEW: '查看文档',
+  FILE_UPLOAD: '上传文件',
+  LOGIN: '登录',
+  LOGIN_FAILED: '登录失败',
+  SHARE_GRANT: '授予只读权限',
+  TASK_PUBLISHED: '发布任务书',
+  TOP_ADMIN_CREATED: '创建顶级管理员',
+  TOP_DECIDE_APPROVAL: '审批处理',
+  TOP_DISTRIBUTED_ACCOUNT: '分发账号',
+  TOP_TOGGLE_USER_STATUS: '启停账号',
+}
+
+const AUDIT_TARGET_LABELS = {
+  ACL: '授权',
+  APPROVAL: '审批单',
+  DEPT: '部门',
+  DISTRIBUTION: '下发记录',
+  DOCUMENT: '文档',
+  EXPORT: '导出申请',
+  FILE: '文件',
+  POSITION: '岗位',
+  REVIEW: '复核单',
+  ROLE: '角色',
+  TASK: '任务',
+  USER: '用户',
+}
+
+function actionText(action) {
+  if (action === null || action === undefined || action === '') return '未知操作'
+  return AUDIT_ACTION_LABELS[action] || String(action)
+}
+
 function formatTarget(log) {
   if (!log) return '—'
-  const type = log.targetType || ''
-  const id = log.targetId !== undefined && log.targetId !== null ? `#${log.targetId}` : ''
-  const text = `${type}${id}`
-  return text || '—'
+  const rawType = log.targetType || ''
+  const type = AUDIT_TARGET_LABELS[rawType] || rawType || ''
+  const hasId = log.targetId !== undefined && log.targetId !== null
+  if (!type && !hasId) return '—'
+  if (!hasId) return type
+  return type ? `${type} #${log.targetId}` : `#${log.targetId}`
 }
+
+function numericMetric(raw) {
+  if (raw === null || raw === undefined || raw === '') return null
+  const value = Number(raw)
+  return Number.isFinite(value) ? value : null
+}
+
+const successPercent = computed(() => {
+  const raw = metrics.value && metrics.value.successRate
+  if (raw === null || raw === undefined || raw === '' || Number.isNaN(Number(raw))) return null
+  const value = Number(raw)
+  if (!Number.isFinite(value) || value < 0) return null
+  const percent = value >= 0 && value <= 1 ? value * 100 : value
+  return Math.min(100, Math.max(0, percent))
+})
+
+const successPercentText = computed(() => {
+  if (successPercent.value === null) return '—'
+  return `${Number(successPercent.value.toFixed(2))}%`
+})
+
+const ringBackground = computed(() => {
+  if (successPercent.value === null) {
+    return 'conic-gradient(var(--color-surface-muted) 0% 100%)'
+  }
+  const pct = Number(successPercent.value.toFixed(2))
+  return `conic-gradient(var(--color-success) 0 ${pct}%, var(--color-surface-muted) ${pct}% 100%)`
+})
+
+const reviewCountValue = computed(() => {
+  const raw = numericMetric((metrics.value || {}).reviewCount)
+  return raw === null ? null : Math.max(0, Math.round(raw))
+})
+
+const statusSegments = computed(() => {
+  const data = metrics.value || {}
+  const total = numericMetric(data.totalTasks)
+  if (total === null || total <= 0) return []
+  const percent = successPercent.value
+  const segments = []
+  let used = 0
+  if (percent !== null) {
+    const done = Math.min(total, Math.max(0, Math.round((total * percent) / 100)))
+    if (done > 0) {
+      segments.push({
+        key: 'done',
+        label: '已完成',
+        value: done,
+        percent: (done / total) * 100,
+        color: 'var(--color-success)',
+      })
+    }
+    used += done
+  }
+  const rest = Math.max(0, total - used)
+  if (rest > 0) {
+    const label = percent !== null ? '未完成' : '全部任务'
+    segments.push({
+      key: 'open',
+      label,
+      value: rest,
+      percent: (rest / total) * 100,
+      color: 'var(--color-accent)',
+    })
+  }
+  return segments
+})
+
 
 function shortTrace(traceId) {
   if (!traceId) return '—'
@@ -345,16 +456,67 @@ onMounted(() => {
     <template v-else>
       <section class="kpi-section" aria-label="提效指标">
         <div class="kpi-grid">
-          <article v-for="item in kpiCards" :key="item.key" class="card kpi-card">
+          <article v-for="item in kpiCards" :key="item.key" class="card ui-card kpi-card">
             <p class="kpi-label">{{ item.label }}</p>
             <p class="kpi-value font-mono" :title="item.title">{{ item.display }}</p>
             <p class="kpi-sub">{{ item.sub }}</p>
           </article>
         </div>
+
+        <div class="viz-grid">
+          <article class="card ui-card viz-card" aria-labelledby="status-dist-title">
+            <header class="viz-head">
+              <h3 id="status-dist-title" class="viz-title">任务状态分布</h3>
+              <p class="viz-desc">根据任务总数、复核任务数与任务成功率推算的近似分布</p>
+            </header>
+            <template v-if="statusSegments.length">
+              <div
+                class="dist-bar"
+                role="img"
+                :aria-label="statusSegments.map((seg) => `${seg.label} ${seg.value}`).join('，')"
+              >
+                <span
+                  v-for="seg in statusSegments"
+                  :key="seg.key"
+                  class="dist-seg"
+                  :style="{ width: `${seg.percent}%`, background: seg.color }"
+                ></span>
+              </div>
+              <ul class="dist-legend">
+                <li v-for="seg in statusSegments" :key="seg.key" class="dist-legend-item">
+                  <span class="legend-dot" :style="{ background: seg.color }"></span>
+                  <span class="legend-label">{{ seg.label }}</span>
+                  <span class="legend-value font-mono">{{ seg.value }}</span>
+                </li>
+              </ul>
+              <p v-if="reviewCountValue !== null" class="viz-desc">待复核任务：{{ reviewCountValue }} 项（单独统计，不占分布条）</p>
+            </template>
+            <p v-else class="viz-empty">暂无可统计的任务数据</p>
+          </article>
+
+          <article class="card ui-card viz-card ring-card" aria-labelledby="success-ring-title">
+            <header class="viz-head">
+              <h3 id="success-ring-title" class="viz-title">任务成功率</h3>
+              <p class="viz-desc">已完成任务占任务总数的比例</p>
+            </header>
+            <div class="ring-wrap">
+              <div
+                class="ring"
+                :style="{ background: ringBackground }"
+                role="img"
+                :aria-label="`任务成功率 ${successPercentText}`"
+              >
+                <div class="ring-inner">
+                  <span class="ring-value font-mono">{{ successPercentText }}</span>
+                </div>
+              </div>
+            </div>
+          </article>
+        </div>
       </section>
     </template>
 
-    <section class="related-section card" aria-labelledby="related-title">
+    <section class="related-section card ui-card" aria-labelledby="related-title">
       <header class="section-head">
         <div class="related-head-text">
           <h2 id="related-title" class="section-title">与我有关</h2>
@@ -400,12 +562,12 @@ onMounted(() => {
           v-if="!relatedLoading && !pendingLoading && !relatedItems.length && !pendingItems.length"
           class="related-empty state-empty"
         >
-          目前没有与你相关的新消息
+          暂无未读提醒，去处理几份文件吧
         </p>
       </template>
     </section>
 
-    <section class="card nl-card" aria-labelledby="nl-query-title">
+    <section class="card ui-card nl-card" aria-labelledby="nl-query-title">
       <header class="nl-head">
         <h2 id="nl-query-title" class="section-title">一句话查数</h2>
         <p class="nl-desc">用一句中文查询文档与任务统计，结果自动按你的数据范围过滤</p>
@@ -460,7 +622,7 @@ onMounted(() => {
     </section>
 
     <template v-if="!loading && !error && !isEmpty">
-      <section class="audit-section card" aria-labelledby="recent-audit-title">
+      <section class="audit-section card ui-card" aria-labelledby="recent-audit-title">
         <header class="section-head">
           <h2 id="recent-audit-title" class="section-title">最近审计</h2>
           <RouterLink
@@ -472,19 +634,19 @@ onMounted(() => {
           </RouterLink>
         </header>
 
-        <p v-if="!auditLogs.length" class="audit-empty">暂无审计记录</p>
+        <p v-if="!auditLogs.length" class="audit-empty">暂无审计记录，产生操作后会显示在这里</p>
 
         <div v-else class="table-scroll">
-          <table class="audit-table">
+          <table class="audit-table ui-table">
             <thead>
               <tr>
-                <th scope="col">ID</th>
+                <th scope="col">编号</th>
                 <th scope="col">操作</th>
                 <th scope="col">操作人</th>
                 <th scope="col">对象</th>
                 <th scope="col">数据范围</th>
                 <th scope="col">用途</th>
-                <th scope="col">Trace</th>
+                <th scope="col">追踪号</th>
               </tr>
             </thead>
             <tbody>
@@ -492,7 +654,7 @@ onMounted(() => {
                 <td class="font-mono">{{ log.id ?? '—' }}</td>
                 <td>
                   <span class="status-badge" :class="badgeClass(log.action)">
-                    {{ log.action || 'UNKNOWN' }}
+                    {{ actionText(log.action) }}
                   </span>
                 </td>
                 <td class="font-mono">{{ log.operatorId ?? '—' }}</td>
@@ -753,7 +915,7 @@ onMounted(() => {
 
 .state-panel--error {
   border-color: rgba(220, 38, 38, 0.3);
-  background: #fff7f7;
+  background: var(--color-danger-soft);
 }
 
 .state-title {
@@ -799,8 +961,136 @@ onMounted(() => {
 
 .kpi-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 16px;
+}
+
+.kpi-section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.viz-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 16px;
+}
+
+.viz-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+  min-width: 0;
+}
+
+.viz-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.viz-title {
+  color: var(--color-text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.viz-desc {
+  color: var(--color-text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.viz-empty {
+  padding: 12px 0;
+  color: var(--color-text-muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.dist-bar {
+  display: flex;
+  width: 100%;
+  height: 16px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--color-surface-muted);
+}
+
+.dist-seg {
+  height: 100%;
+  min-width: 2px;
+  transition: width var(--transition-base);
+}
+
+.dist-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dist-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+
+.legend-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.legend-value {
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.ring-card {
+  align-items: stretch;
+}
+
+.ring-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 0;
+}
+
+.ring {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 132px;
+  height: 132px;
+  border-radius: 50%;
+}
+
+.ring-inner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  background: var(--color-card);
+  box-shadow: inset 0 0 0 1px var(--color-border);
+}
+
+.ring-value {
+  color: var(--color-text);
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.2;
 }
 
 .kpi-card {
@@ -898,7 +1188,7 @@ onMounted(() => {
 }
 
 .audit-table tbody tr:hover {
-  background: #f8fafc;
+  background: var(--color-surface-hover);
 }
 
 .audit-table td {
@@ -1107,14 +1397,26 @@ onMounted(() => {
 }
 
 @media (max-width: 1023px) {
-  .kpi-grid,
+  .kpi-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .viz-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .quick-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
+@media (max-width: 767px) {
+  .kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 @media (max-width: 639px) {
-  .kpi-grid,
   .quick-grid {
     grid-template-columns: minmax(0, 1fr);
   }

@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import {
   acceptDistribution,
   distributeDocument,
@@ -10,6 +10,7 @@ import {
   shareDocument,
   viewDocument,
 } from '../api/documents'
+import { getMyFiles, getSharedWithMe } from '../api/library'
 import { authStore } from '../stores/auth'
 import BaseSelect from './ui/BaseSelect.vue'
 
@@ -17,6 +18,67 @@ const mineBoxOptions = [
   { value: '', label: '收到（默认）' },
   { value: 'sent', label: '发出（sent）' },
 ]
+
+const DIST_STATUS_LABELS = {
+  PENDING: '待接受',
+  ACCEPTED: '已接受',
+  REJECTED: '已拒绝',
+  REVOKED: '已撤回',
+}
+const DIST_DIRECTION_LABELS = {
+  DOWNWARD: '向下级下发',
+  PEER: '同级或跨部门',
+}
+const DOC_STATUS_LABELS = {
+  ACTIVE: '生效中',
+  ARCHIVED: '已归档',
+  DISABLED: '已停用',
+  DELETED: '已删除',
+}
+
+function distStatusText(status) {
+  return DIST_STATUS_LABELS[status] || status || '—'
+}
+
+function distDirectionText(direction) {
+  return DIST_DIRECTION_LABELS[direction] || direction || '—'
+}
+
+function docStatusText(status) {
+  return DOC_STATUS_LABELS[status] || status || '—'
+}
+
+const myFiles = ref([])
+const documentOptions = computed(() => {
+  const list = Array.isArray(myFiles.value) ? myFiles.value : []
+  const seen = new Set()
+  const options = []
+  for (const file of list) {
+    if (!file || typeof file !== 'object') continue
+    const rawId = file.documentId
+    if (rawId === null || rawId === undefined || rawId === '') continue
+    const id = String(rawId)
+    if (seen.has(id) || parsePositiveInt(id) === null) continue
+    seen.add(id)
+    const title = typeof file.title === 'string' ? file.title.trim() : ''
+    options.push({ value: id, label: title || `文档 #${id}` })
+  }
+  return options
+})
+const hasDocumentOptions = computed(() => documentOptions.value.length > 0)
+
+async function loadMyFiles() {
+  try {
+    // documentId 只出现在共享给我的文档行里；我的文件列表是 file_asset 编号，不能当文档编号用
+    const [files, shared] = await Promise.all([getMyFiles(), getSharedWithMe()])
+    const merged = []
+    if (Array.isArray(shared)) merged.push(...shared)
+    if (Array.isArray(files)) merged.push(...files)
+    myFiles.value = merged
+  } catch {
+    myFiles.value = []
+  }
+}
 
 const shareDocId = ref('')
 const shareTargetUserId = ref('')
@@ -96,14 +158,14 @@ async function handleShare() {
   if (documentId === null || targetUserId === null || grantedBy === null) {
     shareError.value = {
       code: 'VALIDATION',
-      message: '文档编号、目标用户编号、授权人用户编号必须为正整数',
+      message: '请填写有效的文档编号、目标用户编号和授权人用户编号（均为正整数）',
     }
     return
   }
   if (expiresAt && !EXPIRES_PATTERN.test(expiresAt)) {
     shareError.value = {
       code: 'VALIDATION',
-      message: '到期时间格式必须为 yyyy-MM-dd HH:mm:ss',
+      message: '到期时间格式不正确，请按 2027-12-31 23:59:59 的格式填写',
     }
     return
   }
@@ -128,7 +190,7 @@ async function handleView() {
   const documentId = parsePositiveInt(viewDocId.value)
   const userId = parsePositiveInt(viewUserId.value)
   if (documentId === null || userId === null) {
-    viewError.value = { code: 'VALIDATION', message: '文档编号与用户编号必须为正整数' }
+    viewError.value = { code: 'VALIDATION', message: '请填写有效的文档编号和用户编号（均为正整数）' }
     return
   }
   viewBusy.value = true
@@ -165,14 +227,14 @@ async function handleDistribute() {
   if (documentId === null || sourceOwnerId === null) {
     distError.value = {
       code: 'VALIDATION',
-      message: '文档编号与下发人用户编号必须为正整数',
+      message: '请填写有效的文档编号和下发人用户编号（均为正整数）',
     }
     return
   }
   if (!targetUserIds) {
     distError.value = {
       code: 'VALIDATION',
-      message: '接收人编号必须为逗号分隔的正整数列表',
+      message: '接收人编号需填写为正整数，多人用逗号分隔，例如 103,104',
     }
     return
   }
@@ -215,7 +277,7 @@ async function handleAction(kind, item) {
   actionResult.value = null
   const actionUser = parsePositiveInt(actionUserId.value)
   if (actionUser === null) {
-    actionError.value = { code: 'VALIDATION', message: '请填写操作人用户编号（接收/拒绝为接收人，撤回为下发人）' }
+    actionError.value = { code: 'VALIDATION', message: '请填写操作人用户编号（接收或拒绝填接收人编号，撤回填下发人编号）' }
     return
   }
   actionBusy.value = true
@@ -239,9 +301,11 @@ async function handleAction(kind, item) {
 }
 
 onMounted(() => {
+  loadMyFiles()
   const currentUserId = authStore.user && authStore.user.userId
   if (currentUserId === undefined || currentUserId === null || currentUserId === '') return
   const value = String(currentUserId)
+  if (!shareTargetUserId.value) shareTargetUserId.value = value
   if (!shareGrantedBy.value) shareGrantedBy.value = value
   if (!viewUserId.value) viewUserId.value = value
   if (!distSourceOwnerId.value) distSourceOwnerId.value = value
@@ -262,28 +326,45 @@ onMounted(() => {
           <span>{{ shareError.message }}</span>
         </div>
         <div v-if="shareResult" class="success-banner" role="status">
-          分享成功：授权编号=<span class="font-mono">{{ shareResult.aclId }}</span>
+          分享成功，授权编号 <span class="font-mono">{{ shareResult.aclId }}</span>
         </div>
 
         <form class="stack-form" @submit.prevent="handleShare">
           <div class="field-row">
             <div class="field">
               <label class="field-label" for="share-doc">文档编号</label>
-              <input id="share-doc" v-model="shareDocId" class="field-input" type="number" min="1" required placeholder="例如 3128" />
+              <template v-if="hasDocumentOptions">
+                <BaseSelect
+                  id="share-doc"
+                  v-model="shareDocId"
+                  :options="documentOptions"
+                  placeholder="从我的文档中选择"
+                />
+                <input
+                  v-model="shareDocId"
+                  class="field-input ui-input"
+                  type="number"
+                  min="1"
+                  aria-label="或手动填写文档编号"
+                  placeholder="也可手动填写文档编号"
+                />
+              </template>
+              <input v-else id="share-doc" v-model="shareDocId" class="field-input ui-input" type="number" min="1" required placeholder="例如 3128" />
             </div>
             <div class="field">
               <label class="field-label" for="share-target">目标用户编号</label>
-              <input id="share-target" v-model="shareTargetUserId" class="field-input" type="number" min="1" required placeholder="例如 103" />
+              <input id="share-target" v-model="shareTargetUserId" class="field-input ui-input" type="number" min="1" required placeholder="默认当前登录用户，可改" />
             </div>
           </div>
           <div class="field-row">
             <div class="field">
               <label class="field-label" for="share-granted">授权人用户编号</label>
-              <input id="share-granted" v-model="shareGrantedBy" class="field-input" type="number" min="1" required />
+              <input id="share-granted" v-model="shareGrantedBy" class="field-input ui-input" type="number" min="1" required placeholder="默认当前登录用户，可改" />
             </div>
             <div class="field">
               <label class="field-label" for="share-expires">到期时间（可留空）</label>
-              <input id="share-expires" v-model="shareExpiresAt" class="field-input" type="text" placeholder="yyyy-MM-dd HH:mm:ss" />
+              <input id="share-expires" v-model="shareExpiresAt" class="field-input ui-input" type="text" placeholder="留空表示长期有效，格式如 2027-12-31 23:59:59" />
+              <p class="form-hint">留空表示长期有效。</p>
             </div>
           </div>
           <div class="form-actions">
@@ -307,7 +388,7 @@ onMounted(() => {
             <div class="meta-item"><dt>文档编号</dt><dd class="font-mono">{{ viewResult.id }}</dd></div>
             <div class="meta-item"><dt>标题</dt><dd>{{ viewResult.title }}</dd></div>
             <div class="meta-item"><dt>文档类型</dt><dd class="font-mono">{{ viewResult.docType ?? '—' }}</dd></div>
-            <div class="meta-item"><dt>状态</dt><dd class="font-mono">{{ viewResult.status }}</dd></div>
+            <div class="meta-item"><dt>状态</dt><dd>{{ docStatusText(viewResult.status) }}</dd></div>
             <div class="meta-item"><dt>分类编号</dt><dd class="font-mono">{{ viewResult.categoryId ?? '—' }}</dd></div>
             <div class="meta-item"><dt>数据记录编号</dt><dd class="font-mono">{{ viewResult.dataRecordId ?? '—' }}</dd></div>
             <div class="meta-item"><dt>置信度</dt><dd class="font-mono">{{ viewResult.confidence ?? '—' }}</dd></div>
@@ -319,11 +400,27 @@ onMounted(() => {
           <div class="field-row">
             <div class="field">
               <label class="field-label" for="view-doc">文档编号</label>
-              <input id="view-doc" v-model="viewDocId" class="field-input" type="number" min="1" required />
+              <template v-if="hasDocumentOptions">
+                <BaseSelect
+                  id="view-doc"
+                  v-model="viewDocId"
+                  :options="documentOptions"
+                  placeholder="从我的文档中选择"
+                />
+                <input
+                  v-model="viewDocId"
+                  class="field-input ui-input"
+                  type="number"
+                  min="1"
+                  aria-label="或手动填写文档编号"
+                  placeholder="也可手动填写文档编号"
+                />
+              </template>
+              <input v-else id="view-doc" v-model="viewDocId" class="field-input ui-input" type="number" min="1" required />
             </div>
             <div class="field">
               <label class="field-label" for="view-user">用户编号</label>
-              <input id="view-user" v-model="viewUserId" class="field-input" type="number" min="1" required />
+              <input id="view-user" v-model="viewUserId" class="field-input ui-input" type="number" min="1" required placeholder="默认当前登录用户，可改" />
             </div>
           </div>
           <div class="form-actions">
@@ -343,23 +440,40 @@ onMounted(() => {
           <span>{{ distError.message }}</span>
         </div>
         <div v-if="distResult" class="success-banner" role="status">
-          下发已创建：下发编号=<span class="font-mono">{{ (distResult.ids || []).join(', ') || '[]' }}</span>
+          下发已创建，下发编号 <span class="font-mono">{{ (distResult.ids || []).join(', ') || '—' }}</span>
         </div>
 
         <form class="stack-form" @submit.prevent="handleDistribute">
           <div class="field-row">
             <div class="field">
               <label class="field-label" for="dist-doc">文档编号</label>
-              <input id="dist-doc" v-model="distDocId" class="field-input" type="number" min="1" required />
+              <template v-if="hasDocumentOptions">
+                <BaseSelect
+                  id="dist-doc"
+                  v-model="distDocId"
+                  :options="documentOptions"
+                  placeholder="从我的文档中选择"
+                />
+                <input
+                  v-model="distDocId"
+                  class="field-input ui-input"
+                  type="number"
+                  min="1"
+                  aria-label="或手动填写文档编号"
+                  placeholder="也可手动填写文档编号"
+                />
+              </template>
+              <input v-else id="dist-doc" v-model="distDocId" class="field-input ui-input" type="number" min="1" required />
             </div>
             <div class="field">
               <label class="field-label" for="dist-owner">下发人用户编号</label>
-              <input id="dist-owner" v-model="distSourceOwnerId" class="field-input" type="number" min="1" required placeholder="boss=101" />
+              <input id="dist-owner" v-model="distSourceOwnerId" class="field-input ui-input" type="number" min="1" required placeholder="默认当前登录用户，可改" />
             </div>
           </div>
           <div class="field">
-            <label class="field-label" for="dist-targets">接收人编号（逗号分隔）</label>
-            <input id="dist-targets" v-model="distTargetIds" class="field-input" type="text" required placeholder="下级=103" />
+            <label class="field-label" for="dist-targets">接收人编号（多人用逗号分隔）</label>
+            <input id="dist-targets" v-model="distTargetIds" class="field-input ui-input" type="text" required placeholder="例如 103,104" />
+            <p class="form-hint">填写接收人用户编号，多人用逗号或空格分隔，例如 103,104。</p>
           </div>
           <label class="checkbox-label">
             <input v-model="distWithCopy" type="checkbox" />
@@ -381,7 +495,7 @@ onMounted(() => {
           <span>{{ expireError.message }}</span>
         </div>
         <div v-if="expireResult" class="success-banner" role="status">
-          已回收过期授权：回收数量=<span class="font-mono">{{ expireResult.expiredCount }}</span>
+          已回收过期授权，回收数量 <span class="font-mono">{{ expireResult.expiredCount }}</span>
         </div>
         <div class="form-actions">
           <button type="button" class="btn" :disabled="expireBusy" @click="handleExpire">
@@ -408,7 +522,7 @@ onMounted(() => {
       <form class="query-bar" @submit.prevent="loadMine">
         <div class="field">
           <label class="field-label" for="mine-user">用户编号</label>
-          <input id="mine-user" v-model="mineUserId" class="field-input field-input--compact" type="number" min="1" required placeholder="如 103" />
+          <input id="mine-user" v-model="mineUserId" class="field-input field-input--compact ui-input" type="number" min="1" required placeholder="如 103" />
         </div>
         <div class="field">
           <label class="field-label" for="mine-box">查询范围</label>
@@ -423,17 +537,17 @@ onMounted(() => {
         </div>
         <div class="field">
           <label class="field-label" for="action-user">操作人用户编号</label>
-          <input id="action-user" v-model="actionUserId" class="field-input field-input--compact" type="number" min="1" placeholder="接收人/下发人" />
+          <input id="action-user" v-model="actionUserId" class="field-input field-input--compact ui-input" type="number" min="1" placeholder="默认当前登录用户，可改" />
         </div>
         <button type="submit" class="btn" :disabled="mineLoading">
           {{ mineLoading ? '查询中...' : '查询列表' }}
         </button>
       </form>
-      <p class="form-hint">查询范围留空查我收到的，sent 查我发出的。</p>
+      <p class="form-hint">查询范围选默认是查看我收到的下发，选发出是查看我发出的下发。</p>
 
-      <p v-if="!mineLoading && !mineItems.length" class="empty-hint">暂无下发记录，填写用户编号后点击查询。</p>
+      <p v-if="!mineLoading && !mineItems.length" class="empty-hint">暂无下发记录，填写用户编号后点击查询即可查看。</p>
       <div v-else class="table-scroll">
-        <table class="dense-table">
+        <table class="dense-table ui-table">
           <thead>
             <tr>
               <th scope="col">编号</th>
@@ -454,11 +568,11 @@ onMounted(() => {
               <td class="font-mono">{{ item.documentId }}</td>
               <td class="font-mono">{{ item.sourceOwnerId }}</td>
               <td class="font-mono">{{ item.targetUserId }}</td>
-              <td class="font-mono">{{ item.direction }}</td>
-              <td class="font-mono">{{ item.withCopy ? '是' : '否' }}</td>
+              <td>{{ distDirectionText(item.direction) }}</td>
+              <td>{{ item.withCopy ? '是' : '否' }}</td>
               <td class="font-mono">{{ item.copyDocumentId ?? '—' }}</td>
               <td class="font-mono">{{ item.aclId ?? '—' }}</td>
-              <td><span class="status-badge">{{ item.status }}</span></td>
+              <td><span class="status-badge">{{ distStatusText(item.status) }}</span></td>
               <td class="row-actions">
                 <template v-if="item.status === 'PENDING'">
                   <button type="button" class="link-button" :disabled="actionBusy" @click="handleAction('accept', item)">接收</button>

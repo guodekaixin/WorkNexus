@@ -4,10 +4,29 @@ import { approveAgent, listReviews, submitReview } from '../api/reviews'
 import BaseSelect from './ui/BaseSelect.vue'
 
 const reviewStatusOptions = [
-  { value: 'PENDING', label: 'PENDING（待复核）' },
-  { value: 'HANDLED', label: 'HANDLED（已改判）' },
-  { value: 'APPROVED', label: 'APPROVED（已采纳 Agent）' },
+  { value: 'PENDING', label: '待复核' },
+  { value: 'HANDLED', label: '已改判' },
+  { value: 'APPROVED', label: '已采纳' },
 ]
+const REVIEW_STATUS_LABELS = {
+  PENDING: '待复核',
+  HANDLED: '已改判',
+  APPROVED: '已采纳',
+}
+const REVIEW_REASON_LABELS = {
+  AGENT_FAIL: '智能体处理失败',
+  CLASSIFY_UNCERTAIN: '分类结果不确定',
+  LOW_FIDELITY: '保真度偏低',
+  LOW_CONFIDENCE: '识别置信度偏低',
+}
+
+function reviewStatusText(status) {
+  return REVIEW_STATUS_LABELS[status] || status || '—'
+}
+
+function reviewReasonText(reason) {
+  return REVIEW_REASON_LABELS[reason] || reason || '—'
+}
 const statusFilter = ref('PENDING')
 const items = ref([])
 const loading = ref(false)
@@ -143,19 +162,19 @@ onMounted(loadList)
     </div>
 
     <div v-if="actionResult" class="success-banner" role="status">
-      处理成功：状态={{ actionResult.status }}，评测集编号={{ actionResult.evalDatasetId ?? '—' }}
+      处理成功，状态：{{ reviewStatusText(actionResult.status) }}，评测集记录编号：{{ actionResult.evalDatasetId ?? '—' }}
     </div>
 
     <section class="card panel" aria-labelledby="review-list-title">
       <h2 id="review-list-title" class="panel-title">复核列表</h2>
       <p v-if="!loading && !items.length" class="empty-hint">当前状态下暂无复核条目。</p>
       <div v-else class="table-scroll">
-        <table class="dense-table">
+        <table class="dense-table ui-table">
           <thead>
             <tr>
               <th scope="col">编号</th>
-              <th scope="col">文档编号</th>
-              <th scope="col">数据记录编号</th>
+              <th scope="col">文档</th>
+              <th scope="col">数据记录</th>
               <th scope="col">复核原因</th>
               <th scope="col">状态</th>
               <th scope="col">操作</th>
@@ -170,8 +189,8 @@ onMounted(loadList)
               <td class="font-mono">{{ item.id }}</td>
               <td class="font-mono">{{ item.documentId ?? '—' }}</td>
               <td class="font-mono">{{ item.dataRecordId ?? '—' }}</td>
-              <td class="font-mono">{{ item.reason }}</td>
-              <td><span class="status-badge">{{ item.status }}</span></td>
+              <td>{{ reviewReasonText(item.reason) }}</td>
+              <td><span class="status-badge">{{ reviewStatusText(item.status) }}</span></td>
               <td class="row-actions">
                 <button
                   v-if="item.status === 'PENDING'"
@@ -197,8 +216,8 @@ onMounted(loadList)
         <p class="panel-desc">
           当前复核单 <span class="font-mono">#{{ selectedId }}</span>
           <template v-if="selectedItem()">
-            · 数据记录编号=<span class="font-mono">{{ selectedItem().dataRecordId ?? '—' }}</span>
-            · 复核原因=<span class="font-mono">{{ selectedItem().reason }}</span>
+            ，数据记录编号 <span class="font-mono">{{ selectedItem().dataRecordId ?? '—' }}</span>
+            ，复核原因：{{ reviewReasonText(selectedItem().reason) }}
           </template>
         </p>
 
@@ -206,33 +225,33 @@ onMounted(loadList)
           <form class="stack-form" @submit.prevent="handleSubmit">
             <h3 class="sub-title">人工改判</h3>
             <div class="field">
-              <label class="field-label" for="human-payload">改判结果（JSON 对象）</label>
+              <label class="field-label" for="human-payload">改判结果（高级，JSON 格式）</label>
               <textarea
                 id="human-payload"
                 v-model="humanPayload"
-                class="field-input field-textarea"
+                class="field-input field-textarea ui-textarea"
                 rows="4"
                 placeholder='{"decision":"人工改判"}'
               ></textarea>
             </div>
             <div class="field-row">
               <div class="field">
-                <label class="field-label" for="corrected-category">改判分类编号（可留空）</label>
+                <label class="field-label" for="corrected-category">改判到分类（编号，可留空）</label>
                 <input
                   id="corrected-category"
                   v-model="correctedCategoryId"
-                  class="field-input"
+                  class="field-input ui-input"
                   type="number"
                   min="1"
                   placeholder="留空则不改类目"
                 />
               </div>
               <div class="field">
-                <label class="field-label" for="rule-expr">匹配规则（JSON 对象，可留空）</label>
+                <label class="field-label" for="rule-expr">匹配规则（高级，JSON 格式，可留空）</label>
                 <input
                   id="rule-expr"
                   v-model="ruleExpr"
-                  class="field-input"
+                  class="field-input ui-input"
                   type="text"
                   placeholder='{"contains": "周报"}'
                 />

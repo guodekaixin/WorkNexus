@@ -11,24 +11,40 @@ import {
   updateProgress,
 } from '../api/tasks'
 import BaseSelect from '../components/ui/BaseSelect.vue'
+import { authStore } from '../stores/auth'
 
 const PUBLISH_MODES = ['BY_PERSON', 'BY_POSITION', 'BY_DEPT']
 const PROGRESS_STATUSES = ['TODO', 'DOING', 'DONE', 'BLOCKED']
 const publishModeOptions = [
-  { value: 'BY_PERSON', label: 'BY_PERSON（按人，targetIds 为用户 ID）' },
-  { value: 'BY_POSITION', label: 'BY_POSITION（按岗位，targetIds 为 positionId）' },
-  { value: 'BY_DEPT', label: 'BY_DEPT（按部门，targetIds 为 deptId）' },
+  { value: 'BY_PERSON', label: '按指定用户（填用户编号）' },
+  { value: 'BY_POSITION', label: '按岗位（填岗位编号）' },
+  { value: 'BY_DEPT', label: '按部门（填部门编号）' },
 ]
-const progressStatusOptions = PROGRESS_STATUSES.map((value) => ({ value, label: value }))
+const progressStatusOptions = [
+  { value: 'TODO', label: '待开始' },
+  { value: 'DOING', label: '进行中' },
+  { value: 'DONE', label: '已完成' },
+  { value: 'BLOCKED', label: '受阻' },
+]
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
+const DUE_SUFFIX_PATTERN = /（建议截止：([^（）]*)）\s*$/
 const SAMPLE_ITEMS_JSON =
   '[{"key":"plan","title":"周计划","description":"提交周计划","sort":1,"due_at":"2026-12-27"},' +
   '{"key":"report","title":"周报","description":"提交周报","sort":2,"due_at":"2026-12-31"}]'
 
+function currentUserNo() {
+  const user = authStore.user
+  if (!user) return ''
+  const raw = user.userId ?? user.id
+  return raw === null || raw === undefined || raw === '' ? '' : String(raw)
+}
+
 const templateName = ref('')
 const templateItemsJson = ref(SAMPLE_ITEMS_JSON)
+const templateItems = ref([])
+const itemsParseError = ref('')
 const templateDeptId = ref('')
-const templateCreatedBy = ref('')
+const templateCreatedBy = ref(currentUserNo())
 const templateBusy = ref(false)
 const templateError = ref(null)
 const templateResult = ref(null)
@@ -44,7 +60,7 @@ const bookTitle = ref('')
 const bookPeriodStart = ref('')
 const bookPeriodEnd = ref('')
 const bookDeptId = ref('')
-const bookCreatorId = ref('')
+const bookCreatorId = ref(currentUserNo())
 const bookBusy = ref(false)
 const bookError = ref(null)
 const bookResult = ref(null)
@@ -116,16 +132,132 @@ function parseTargetIds(raw) {
 
 function parseJsonArray(raw, label) {
   const text = String(raw ?? '').trim()
-  if (!text) return { error: `${label} 不能为空，需为 JSON 数组` }
+  if (!text) return { error: `${label}不能为空，需为 JSON 数组` }
   let parsed
   try {
     parsed = JSON.parse(text)
   } catch {
-    return { error: `${label} 不是合法 JSON` }
+    return { error: `${label}不是合法的 JSON 格式` }
   }
-  if (!Array.isArray(parsed)) return { error: `${label} 必须是 JSON 数组` }
+  if (!Array.isArray(parsed)) return { error: `${label}必须是数组格式` }
   return { value: parsed }
 }
+
+function splitDueHint(description) {
+  const text = description == null ? '' : String(description)
+  const match = text.match(DUE_SUFFIX_PATTERN)
+  if (!match) return { base: text, dueHint: '' }
+  return { base: text.slice(0, match.index).trim(), dueHint: match[1].trim() }
+}
+
+function parseItemRows(raw) {
+  const text = String(raw ?? '').trim()
+  if (!text) return { error: '任务项清单不能为空，至少需要保留一项任务' }
+  let parsed
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return { error: '任务项清单不是合法的 JSON 格式，请检查括号、引号和逗号' }
+  }
+  if (!Array.isArray(parsed)) return { error: '任务项清单必须是数组格式' }
+  const rows = []
+  for (let index = 0; index < parsed.length; index += 1) {
+    const item = parsed[index]
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return { error: `任务项清单第 ${index + 1} 项必须是对象格式` }
+    }
+    const extra = {}
+    Object.keys(item).forEach((field) => {
+      if (field !== 'key' && field !== 'title' && field !== 'description' && field !== 'sort') {
+        extra[field] = item[field]
+      }
+    })
+    const { base, dueHint } = splitDueHint(item.description)
+    rows.push({
+      key: item.key === null || item.key === undefined ? '' : String(item.key),
+      title: item.title === null || item.title === undefined ? '' : String(item.title),
+      description: base,
+      dueHint,
+      extra,
+    })
+  }
+  return { rows }
+}
+
+function serializeItemRows(rows) {
+  return rows.map((row, index) => {
+    const title = String(row.title ?? '').trim()
+    const description = String(row.description ?? '').trim()
+    const dueHint = String(row.dueHint ?? '').trim()
+    const item = {
+      key: row.key || `item-${index + 1}`,
+      title,
+      description: dueHint ? `${description}（建议截止：${dueHint}）` : description,
+      sort: index + 1,
+    }
+    const extra = row.extra || {}
+    Object.keys(extra).forEach((field) => {
+      if (!(field in item)) item[field] = extra[field]
+    })
+    return item
+  })
+}
+
+function syncJsonFromRows() {
+  templateItemsJson.value = JSON.stringify(serializeItemRows(templateItems.value))
+  itemsParseError.value = ''
+}
+
+function syncRowsFromJson() {
+  const result = parseItemRows(templateItemsJson.value)
+  if (result.error) {
+    itemsParseError.value = result.error
+    return false
+  }
+  itemsParseError.value = ''
+  templateItems.value = result.rows
+  return true
+}
+
+function handleAdvancedItemsInput(event) {
+  templateItemsJson.value = event.target.value
+  syncRowsFromJson()
+}
+
+function nextItemKey() {
+  const used = new Set(templateItems.value.map((row) => String(row.key || '')))
+  let index = templateItems.value.length + 1
+  while (used.has(`item-${index}`)) index += 1
+  return `item-${index}`
+}
+
+function handleAddItemRow() {
+  templateItems.value.push({ key: nextItemKey(), title: '', description: '', dueHint: '', extra: {} })
+  syncJsonFromRows()
+}
+
+function handleRemoveItemRow(index) {
+  templateItems.value.splice(index, 1)
+  syncJsonFromRows()
+}
+
+function handleMoveItemRow(index, offset) {
+  const target = index + offset
+  if (target < 0 || target >= templateItems.value.length) return
+  const rows = templateItems.value.slice()
+  const moved = rows[index]
+  rows[index] = rows[target]
+  rows[target] = moved
+  templateItems.value = rows
+  syncJsonFromRows()
+}
+
+function handleItemRowInput(row, field, value) {
+  row[field] = value
+  syncJsonFromRows()
+}
+
+syncRowsFromJson()
 
 function validationError(message) {
   return { code: 'VALIDATION', message }
@@ -137,10 +269,10 @@ async function handleCreateTemplate() {
   templateResult.value = null
   const name = templateName.value.trim()
   if (!name) {
-    templateError.value = validationError('name 不能为空')
+    templateError.value = validationError('请填写模板名称')
     return
   }
-  const items = parseJsonArray(templateItemsJson.value, 'itemsJson')
+  const items = parseJsonArray(templateItemsJson.value, '任务项清单')
   if (items.error) {
     templateError.value = validationError(items.error)
     return
@@ -148,7 +280,7 @@ async function handleCreateTemplate() {
   const dept = parseOptionalPositiveInt(templateDeptId.value)
   const creator = parseOptionalPositiveInt(templateCreatedBy.value)
   if (!dept.ok || !creator.ok) {
-    templateError.value = validationError('deptId、createdBy 可空，填写时必须为正整数')
+    templateError.value = validationError('部门编号和创建人编号可以留空，填写时必须是正整数')
     return
   }
   templateBusy.value = true
@@ -208,20 +340,18 @@ function removeDraftItem(index) {
 
 function handleApplyDraft() {
   if (!draftItems.value.length) return
-  const items = draftItems.value.map((item, index) => {
-    const title = String(item.title ?? '').trim()
-    const description = String(item.description ?? '').trim()
-    const dueHint = String(item.dueHint ?? '').trim()
-    return {
-      key: `item-${index + 1}`,
-      title,
-      description: dueHint ? `${description}（建议截止：${dueHint}）` : description,
-    }
-  })
-  templateItemsJson.value = JSON.stringify(items)
+  const rows = draftItems.value.map((item, index) => ({
+    key: `item-${index + 1}`,
+    title: String(item.title ?? '').trim(),
+    description: String(item.description ?? '').trim(),
+    dueHint: String(item.dueHint ?? '').trim(),
+    extra: {},
+  }))
+  templateItems.value = rows
+  syncJsonFromRows()
   draftItems.value = []
   draftText.value = ''
-  draftNotice.value = `已应用 ${items.length} 条任务项到 itemsJson，可继续编辑或创建模板`
+  draftNotice.value = `已应用 ${rows.length} 条任务项到任务项清单，可继续编辑或创建模板`
 }
 
 async function handleCreateBook() {
@@ -233,30 +363,30 @@ async function handleCreateBook() {
   const periodStart = bookPeriodStart.value.trim()
   const periodEnd = bookPeriodEnd.value.trim()
   if (templateId === null) {
-    bookError.value = validationError('templateId 必须为正整数')
+    bookError.value = validationError('请填写正确的模板编号（正整数）')
     return
   }
   if (!title) {
-    bookError.value = validationError('title 不能为空')
+    bookError.value = validationError('请填写任务书标题')
     return
   }
   if (!DATE_PATTERN.test(periodStart) || !DATE_PATTERN.test(periodEnd)) {
-    bookError.value = validationError('periodStart、periodEnd 格式必须为 yyyy-MM-dd')
+    bookError.value = validationError('请选择周期开始和周期结束日期，格式为 yyyy-MM-dd')
     return
   }
   if (periodStart > periodEnd) {
-    bookError.value = validationError('periodStart 不能晚于 periodEnd')
+    bookError.value = validationError('周期开始日期不能晚于周期结束日期')
     return
   }
   const dept = parseOptionalPositiveInt(bookDeptId.value)
   const creator = parseOptionalPositiveInt(bookCreatorId.value)
   if (!dept.ok || !creator.ok) {
-    bookError.value = validationError('deptId、creatorId 可空，填写时必须为正整数')
+    bookError.value = validationError('部门编号和创建人编号可以留空，填写时必须是正整数')
     return
   }
   bookBusy.value = true
   try {
-    bookResult.value = await createBook({
+    const created = await createBook({
       templateId,
       title,
       periodStart,
@@ -264,6 +394,16 @@ async function handleCreateBook() {
       deptId: dept.value,
       creatorId: creator.value,
     })
+    bookResult.value = created
+    const createdId =
+      created && created.bookId !== undefined && created.bookId !== null
+        ? String(created.bookId)
+        : created && created.id !== undefined && created.id !== null
+          ? String(created.id)
+          : ''
+    if (createdId && !String(publishBookId.value ?? '').trim()) {
+      publishBookId.value = createdId
+    }
   } catch (cause) {
     bookError.value = describeError(cause)
   } finally {
@@ -277,16 +417,16 @@ async function handlePublish() {
   publishResult.value = null
   const bookId = parsePositiveInt(publishBookId.value)
   if (bookId === null) {
-    publishError.value = validationError('bookId 必须为正整数')
+    publishError.value = validationError('请填写正确的任务书编号（正整数）')
     return
   }
   if (!PUBLISH_MODES.includes(publishMode.value)) {
-    publishError.value = validationError('mode 只能是 BY_PERSON / BY_POSITION / BY_DEPT')
+    publishError.value = validationError('请选择发布方式')
     return
   }
   const targetIds = parseTargetIds(publishTargetIds.value)
   if (!targetIds) {
-    publishError.value = validationError('targetIds 非空，且每项必须为正整数')
+    publishError.value = validationError('请填写目标编号，多个编号用逗号或空格分隔，且每个都必须是正整数')
     return
   }
   publishBusy.value = true
@@ -308,21 +448,21 @@ async function handleProgress() {
   progressResult.value = null
   const assignmentId = parsePositiveInt(progressAssignmentId.value)
   if (assignmentId === null) {
-    progressError.value = validationError('assignmentId 必须为正整数')
+    progressError.value = validationError('请填写正确的任务分派编号（正整数）')
     return
   }
   if (!PROGRESS_STATUSES.includes(progressStatus.value)) {
-    progressError.value = validationError('status 只能是 TODO / DOING / DONE / BLOCKED')
+    progressError.value = validationError('请选择任务状态')
     return
   }
   const progressText = String(progressValue.value ?? '').trim()
   if (!/^\d+$/.test(progressText)) {
-    progressError.value = validationError('progress 必须为 0-100 的整数')
+    progressError.value = validationError('进度百分比必须是 0 到 100 之间的整数')
     return
   }
   const progress = Number(progressText)
   if (!Number.isInteger(progress) || progress < 0 || progress > 100) {
-    progressError.value = validationError('progress 必须为 0-100 的整数')
+    progressError.value = validationError('进度百分比必须是 0 到 100 之间的整数')
     return
   }
   progressBusy.value = true
@@ -344,20 +484,20 @@ async function handleReceipt() {
   receiptResult.value = null
   const assignmentId = parsePositiveInt(receiptAssignmentId.value)
   if (assignmentId === null) {
-    receiptError.value = validationError('assignmentId 必须为正整数')
+    receiptError.value = validationError('请填写正确的任务分派编号（正整数）')
     return
   }
   const submitter = parseOptionalPositiveInt(receiptSubmitterId.value)
   if (!submitter.ok) {
-    receiptError.value = validationError('submitterId 可空，填写时必须为正整数')
+    receiptError.value = validationError('提交人编号可以留空，填写时必须是正整数')
     return
   }
   const content = receiptContent.value.trim()
   if (!content) {
-    receiptError.value = validationError('content 不能为空')
+    receiptError.value = validationError('请填写回执内容')
     return
   }
-  const attachments = parseJsonArray(receiptAttachmentsJson.value, 'attachmentsJson')
+  const attachments = parseJsonArray(receiptAttachmentsJson.value, '附件列表')
   if (attachments.error) {
     receiptError.value = validationError(attachments.error)
     return
@@ -385,7 +525,7 @@ async function handleSummary() {
   reportBookId.value = ''
   const bookId = parsePositiveInt(summaryBookId.value)
   if (bookId === null) {
-    summaryError.value = validationError('bookId 必须为正整数')
+    summaryError.value = validationError('请填写正确的任务书编号（正整数）')
     return
   }
   summaryBusy.value = true
@@ -444,7 +584,7 @@ function handleDownloadReport() {
     <header class="page-header">
       <h1 class="page-title">任务书</h1>
       <p class="page-subtitle">
-        任务书模板、创建与发布、任务进度更新、回执提交、汇总与 Markdown 周报导出
+        创建任务书模板、生成并发布任务书、更新任务进度与提交回执，还能查看汇总并下载周报
       </p>
     </header>
 
@@ -452,7 +592,7 @@ function handleDownloadReport() {
       <section class="card panel" aria-labelledby="template-title">
         <h2 id="template-title" class="panel-title">任务书模板</h2>
         <p class="panel-desc">
-          填写模板名称与任务项列表；可以先粘贴一段文字，让助手帮你拆解成条目。
+          填写模板名称和任务项清单，保存后可以重复用来创建任务书；也可以粘贴一段工作安排，让助手帮你拆成任务项。
         </p>
 
         <div v-if="templateError" class="error-banner" role="alert">
@@ -460,12 +600,12 @@ function handleDownloadReport() {
           <span>{{ templateError.message }}</span>
         </div>
         <div v-if="templateResult" class="success-banner" role="status">
-          模板已创建：id=<span class="font-mono">{{ templateResult.id }}</span>
+          模板已创建，编号 <span class="font-mono">{{ templateResult.id }}</span>
         </div>
 
         <form class="stack-form" @submit.prevent="handleCreateTemplate">
           <div class="field">
-            <label class="field-label" for="tpl-name">name</label>
+            <label class="field-label" for="tpl-name">模板名称</label>
             <input
               id="tpl-name"
               v-model="templateName"
@@ -476,15 +616,102 @@ function handleDownloadReport() {
             />
           </div>
           <div class="field">
-            <label class="field-label" for="tpl-items">itemsJson</label>
-            <textarea
-              id="tpl-items"
-              v-model="templateItemsJson"
-              class="field-input field-textarea font-mono"
-              rows="6"
-              required
-              aria-label="模板任务项 JSON 数组"
-            ></textarea>
+            <div class="items-head">
+              <span class="field-label">任务项清单</span>
+              <button type="button" class="btn" @click="handleAddItemRow">添加一项</button>
+            </div>
+            <p class="form-hint">
+              每一行是一条任务项，可填写任务标题、说明和建议截止时间，支持添加、删除和调整顺序。
+            </p>
+            <div v-if="itemsParseError" class="error-banner" role="alert">
+              <span>{{ itemsParseError }}</span>
+            </div>
+            <p v-if="!templateItems.length" class="empty-hint">还没有任务项，点击“添加一项”开始填写。</p>
+            <div v-else class="table-scroll">
+              <table class="dense-table item-table">
+                <thead>
+                  <tr>
+                    <th>序号</th>
+                    <th>任务标题</th>
+                    <th>说明</th>
+                    <th>建议截止</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="(row, index) in templateItems" :key="index">
+                    <td class="font-mono">{{ index + 1 }}</td>
+                    <td>
+                      <input
+                        class="field-input"
+                        type="text"
+                        :value="row.title"
+                        :aria-label="`第 ${index + 1} 项任务标题`"
+                        @input="handleItemRowInput(row, 'title', $event.target.value)"
+                      />
+                    </td>
+                    <td>
+                      <input
+                        class="field-input"
+                        type="text"
+                        :value="row.description"
+                        :aria-label="`第 ${index + 1} 项任务说明`"
+                        @input="handleItemRowInput(row, 'description', $event.target.value)"
+                      />
+                    </td>
+                    <td>
+                      <input
+                        class="field-input"
+                        type="text"
+                        :value="row.dueHint"
+                        :aria-label="`第 ${index + 1} 项建议截止`"
+                        placeholder="可空，如 3月15日"
+                        @input="handleItemRowInput(row, 'dueHint', $event.target.value)"
+                      />
+                    </td>
+                    <td class="row-actions">
+                      <button
+                        type="button"
+                        class="btn btn-sm"
+                        :disabled="index === 0"
+                        @click="handleMoveItemRow(index, -1)"
+                      >
+                        上移
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn-sm"
+                        :disabled="index === templateItems.length - 1"
+                        @click="handleMoveItemRow(index, 1)"
+                      >
+                        下移
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn-sm"
+                        @click="handleRemoveItemRow(index)"
+                      >
+                        删除本行
+                      </button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <details class="advanced-box">
+              <summary>高级：直接编辑 JSON</summary>
+              <div class="field">
+                <label class="field-label" for="tpl-items">任务项 JSON</label>
+                <textarea
+                  id="tpl-items"
+                  :value="templateItemsJson"
+                  class="field-input field-textarea font-mono"
+                  rows="6"
+                  aria-label="模板任务项 JSON 数组"
+                  @input="handleAdvancedItemsInput"
+                ></textarea>
+              </div>
+            </details>
           </div>
           <div class="draft-panel">
             <h3 class="sub-title">智能拆解</h3>
@@ -551,18 +778,18 @@ function handleDownloadReport() {
             </ul>
             <div v-if="draftItems.length" class="form-actions">
               <button type="button" class="btn btn-primary" @click="handleApplyDraft">
-                应用到任务项
+                应用到任务项清单
               </button>
             </div>
             <div v-if="draftNotice" class="success-banner" role="status">{{ draftNotice }}</div>
           </div>
           <div class="field-row">
             <div class="field">
-              <label class="field-label" for="tpl-dept">deptId（可空）</label>
+              <label class="field-label" for="tpl-dept">适用部门编号（可空）</label>
               <input id="tpl-dept" v-model="templateDeptId" class="field-input" type="number" min="1" />
             </div>
             <div class="field">
-              <label class="field-label" for="tpl-creator">createdBy（可空）</label>
+              <label class="field-label" for="tpl-creator">创建人编号（可空）</label>
               <input
                 id="tpl-creator"
                 v-model="templateCreatedBy"
@@ -572,8 +799,13 @@ function handleDownloadReport() {
               />
             </div>
           </div>
+          <p class="form-hint">创建人编号已自动填入当前登录用户的编号，可以修改或清空。</p>
           <div class="form-actions">
-            <button type="submit" class="btn btn-primary" :disabled="templateBusy">
+            <button
+              type="submit"
+              class="btn btn-primary"
+              :disabled="templateBusy || Boolean(itemsParseError)"
+            >
               {{ templateBusy ? '提交中...' : '创建模板' }}
             </button>
           </div>
@@ -583,7 +815,7 @@ function handleDownloadReport() {
       <section class="card panel" aria-labelledby="book-title">
         <h2 id="book-title" class="panel-title">创建任务书</h2>
         <p class="panel-desc">
-          POST /api/tasks/task-books：按模板生成 DRAFT 任务书与任务项，返回 bookId。
+          选择一个已创建的模板，填写任务书标题和起止日期，系统会据此生成一份草稿任务书。
         </p>
 
         <div v-if="bookError" class="error-banner" role="alert">
@@ -591,13 +823,13 @@ function handleDownloadReport() {
           <span>{{ bookError.message }}</span>
         </div>
         <div v-if="bookResult" class="success-banner" role="status">
-          任务书已创建：bookId=<span class="font-mono">{{ bookResult.bookId }}</span>
+          任务书已创建，编号 <span class="font-mono">{{ bookResult.bookId }}</span>
         </div>
 
         <form class="stack-form" @submit.prevent="handleCreateBook">
           <div class="field-row">
             <div class="field">
-              <label class="field-label" for="book-tpl">templateId</label>
+              <label class="field-label" for="book-tpl">选择模板</label>
               <input
                 id="book-tpl"
                 v-model="bookTemplateId"
@@ -605,11 +837,12 @@ function handleDownloadReport() {
                 type="number"
                 min="1"
                 required
-                aria-label="模板 ID"
+                aria-label="模板编号"
               />
+              <p class="form-hint">填模板创建成功后返回的编号</p>
             </div>
             <div class="field">
-              <label class="field-label" for="book-title-input">title</label>
+              <label class="field-label" for="book-title-input">任务书标题</label>
               <input
                 id="book-title-input"
                 v-model="bookTitle"
@@ -622,35 +855,35 @@ function handleDownloadReport() {
           </div>
           <div class="field-row">
             <div class="field">
-              <label class="field-label" for="book-start">periodStart</label>
+              <label class="field-label" for="book-start">周期开始</label>
               <input
                 id="book-start"
                 v-model="bookPeriodStart"
                 class="field-input"
-                type="text"
+                type="date"
                 required
-                aria-label="任务书周期开始日 yyyy-MM-dd"
+                aria-label="任务书周期开始日"
               />
             </div>
             <div class="field">
-              <label class="field-label" for="book-end">periodEnd</label>
+              <label class="field-label" for="book-end">周期结束</label>
               <input
                 id="book-end"
                 v-model="bookPeriodEnd"
                 class="field-input"
-                type="text"
+                type="date"
                 required
-                aria-label="任务书周期结束日 yyyy-MM-dd"
+                aria-label="任务书周期结束日"
               />
             </div>
           </div>
           <div class="field-row">
             <div class="field">
-              <label class="field-label" for="book-dept">deptId（可空）</label>
+              <label class="field-label" for="book-dept">适用部门编号（可空）</label>
               <input id="book-dept" v-model="bookDeptId" class="field-input" type="number" min="1" />
             </div>
             <div class="field">
-              <label class="field-label" for="book-creator">creatorId（可空）</label>
+              <label class="field-label" for="book-creator">创建人编号（可空）</label>
               <input
                 id="book-creator"
                 v-model="bookCreatorId"
@@ -660,6 +893,7 @@ function handleDownloadReport() {
               />
             </div>
           </div>
+          <p class="form-hint">创建人编号已自动填入当前登录用户的编号，可以修改或清空。</p>
           <div class="form-actions">
             <button type="submit" class="btn btn-primary" :disabled="bookBusy">
               {{ bookBusy ? '提交中...' : '创建任务书' }}
@@ -672,8 +906,7 @@ function handleDownloadReport() {
     <section class="card panel" aria-labelledby="publish-title">
       <h2 id="publish-title" class="panel-title">发布任务书</h2>
       <p class="panel-desc">
-        POST /api/tasks/task-books/{id}/publish：仅 DRAFT 可发布，按人/岗位/部门解析目标用户并生成任务项与
-        TASK_PUBLISHED 通知。
+        把草稿任务书发给指定用户、岗位或部门，系统会为每个人生成待办任务并发送通知；已发布的任务书不能重复发布。
       </p>
 
       <div v-if="publishError" class="error-banner" role="alert">
@@ -682,34 +915,30 @@ function handleDownloadReport() {
       </div>
       <div v-if="publishResult" class="publish-result" role="status">
         <dl class="meta-grid">
-          <div class="meta-item"><dt>bookId</dt><dd class="font-mono">{{ publishResult.bookId }}</dd></div>
-          <div class="meta-item"><dt>status</dt><dd class="font-mono">{{ publishResult.status }}</dd></div>
+          <div class="meta-item"><dt>任务书编号</dt><dd class="font-mono">{{ publishResult.bookId }}</dd></div>
+          <div class="meta-item"><dt>状态</dt><dd class="font-mono">{{ publishResult.status }}</dd></div>
           <div class="meta-item">
-            <dt>targetUserCount</dt>
+            <dt>目标用户数</dt>
             <dd class="font-mono">{{ publishResult.targetUserCount }}</dd>
           </div>
           <div class="meta-item">
-            <dt>assignmentCount</dt>
+            <dt>生成任务数</dt>
             <dd class="font-mono">{{ publishResult.assignmentCount }}</dd>
           </div>
           <div class="meta-item">
-            <dt>notificationCount</dt>
+            <dt>发送通知数</dt>
             <dd class="font-mono">{{ publishResult.notificationCount }}</dd>
           </div>
         </dl>
         <p class="form-hint">
-          发布响应不含 assignmentId。请执行
-          <code class="font-mono"
-            >SELECT id FROM task_assignment WHERE task_book_id = {{ publishResult.bookId }}</code
-          >
-          查询后填入下方「进度更新」或「回执提交」表单。
+          如需继续更新进度或提交回执，请使用系统消息里给出的任务编号，或在下方填入任务分派编号。
         </p>
       </div>
 
       <form class="stack-form" @submit.prevent="handlePublish">
         <div class="field-row">
           <div class="field">
-            <label class="field-label" for="publish-book">bookId</label>
+            <label class="field-label" for="publish-book">任务书编号</label>
             <input
               id="publish-book"
               v-model="publishBookId"
@@ -717,23 +946,23 @@ function handleDownloadReport() {
               type="number"
               min="1"
               required
-              aria-label="待发布任务书 ID"
+              aria-label="待发布任务书编号"
             />
           </div>
           <div class="field">
-            <label class="field-label" for="publish-mode">mode</label>
+            <label class="field-label" for="publish-mode">发布方式</label>
             <BaseSelect id="publish-mode" v-model="publishMode" :options="publishModeOptions" />
           </div>
         </div>
         <div class="field">
-          <label class="field-label" for="publish-targets">targetIds（逗号或空格分隔）</label>
+          <label class="field-label" for="publish-targets">目标编号列表（逗号或空格分隔）</label>
           <input
             id="publish-targets"
             v-model="publishTargetIds"
             class="field-input"
             type="text"
             required
-            aria-label="发布目标 ID 列表"
+            aria-label="发布目标编号列表"
           />
         </div>
         <div class="form-actions">
@@ -748,8 +977,7 @@ function handleDownloadReport() {
       <section class="card panel" aria-labelledby="progress-title">
         <h2 id="progress-title" class="panel-title">进度更新</h2>
         <p class="panel-desc">
-          PUT /api/tasks/assignments/{id}/progress：status 为 TODO/DOING/DONE/BLOCKED，progress 为 0-100
-          整数。
+          填写任务分派编号，汇报当前状态和完成百分比，负责人就能随时看到进展。
         </p>
 
         <div v-if="progressError" class="error-banner" role="alert">
@@ -757,16 +985,15 @@ function handleDownloadReport() {
           <span>{{ progressError.message }}</span>
         </div>
         <div v-if="progressResult" class="success-banner" role="status">
-          assignmentId=<span class="font-mono">{{ progressResult.assignmentId }}</span>，status=<span
-            class="font-mono"
-            >{{ progressResult.status }}</span
-          >，progress=<span class="font-mono">{{ progressResult.progress }}</span>
+          进度已更新：任务分派编号 <span class="font-mono">{{ progressResult.assignmentId }}</span>，状态
+          <span class="font-mono">{{ progressResult.status }}</span>，进度
+          <span class="font-mono">{{ progressResult.progress }}</span>%
         </div>
 
         <form class="stack-form" @submit.prevent="handleProgress">
           <div class="field-row">
             <div class="field">
-              <label class="field-label" for="progress-assignment">assignmentId</label>
+              <label class="field-label" for="progress-assignment">任务分派编号</label>
               <input
                 id="progress-assignment"
                 v-model="progressAssignmentId"
@@ -774,16 +1001,16 @@ function handleDownloadReport() {
                 type="number"
                 min="1"
                 required
-                aria-label="任务分派 ID"
+                aria-label="任务分派编号"
               />
             </div>
             <div class="field">
-              <label class="field-label" for="progress-status">status</label>
+              <label class="field-label" for="progress-status">状态</label>
               <BaseSelect id="progress-status" v-model="progressStatus" :options="progressStatusOptions" />
             </div>
           </div>
           <div class="field">
-            <label class="field-label" for="progress-value">progress（0-100）</label>
+            <label class="field-label" for="progress-value">进度百分比（0-100）</label>
             <input
               id="progress-value"
               v-model="progressValue"
@@ -806,8 +1033,7 @@ function handleDownloadReport() {
       <section class="card panel" aria-labelledby="receipt-title">
         <h2 id="receipt-title" class="panel-title">提交回执</h2>
         <p class="panel-desc">
-          POST /api/tasks/assignments/{id}/receipt：attachmentsJson 必须为 JSON 数组，元素可为 fileAssetId
-          数字或 {"fileAssetId": 数字}；空数组传 []。
+          填写任务分派编号和完成情况说明，可以附上相关文件，作为任务完成的凭证提交。
         </p>
 
         <div v-if="receiptError" class="error-banner" role="alert">
@@ -815,13 +1041,13 @@ function handleDownloadReport() {
           <span>{{ receiptError.message }}</span>
         </div>
         <div v-if="receiptResult" class="success-banner" role="status">
-          回执已提交：receiptId=<span class="font-mono">{{ receiptResult.receiptId }}</span>
+          回执已提交，回执编号 <span class="font-mono">{{ receiptResult.receiptId }}</span>
         </div>
 
         <form class="stack-form" @submit.prevent="handleReceipt">
           <div class="field-row">
             <div class="field">
-              <label class="field-label" for="receipt-assignment">assignmentId</label>
+              <label class="field-label" for="receipt-assignment">任务分派编号</label>
               <input
                 id="receipt-assignment"
                 v-model="receiptAssignmentId"
@@ -829,11 +1055,11 @@ function handleDownloadReport() {
                 type="number"
                 min="1"
                 required
-                aria-label="回执对应任务分派 ID"
+                aria-label="回执对应任务分派编号"
               />
             </div>
             <div class="field">
-              <label class="field-label" for="receipt-submitter">submitterId（可空）</label>
+              <label class="field-label" for="receipt-submitter">提交人编号（可空）</label>
               <input
                 id="receipt-submitter"
                 v-model="receiptSubmitterId"
@@ -844,7 +1070,7 @@ function handleDownloadReport() {
             </div>
           </div>
           <div class="field">
-            <label class="field-label" for="receipt-content">content</label>
+            <label class="field-label" for="receipt-content">回执内容</label>
             <textarea
               id="receipt-content"
               v-model="receiptContent"
@@ -854,17 +1080,22 @@ function handleDownloadReport() {
               aria-label="回执内容"
             ></textarea>
           </div>
-          <div class="field">
-            <label class="field-label" for="receipt-attachments">attachmentsJson</label>
-            <input
-              id="receipt-attachments"
-              v-model="receiptAttachmentsJson"
-              class="field-input font-mono"
-              type="text"
-              required
-              aria-label="回执附件 JSON 数组"
-            />
-          </div>
+          <details class="advanced-box">
+            <summary>高级：附件列表（JSON 数组）</summary>
+            <div class="field">
+              <label class="field-label" for="receipt-attachments">附件列表</label>
+              <input
+                id="receipt-attachments"
+                v-model="receiptAttachmentsJson"
+                class="field-input font-mono"
+                type="text"
+                aria-label="回执附件 JSON 数组"
+              />
+              <p class="form-hint">
+                每项可以是文件编号数字，或形如 {"fileAssetId": 文件编号} 的对象；没有附件时填 []。
+              </p>
+            </div>
+          </details>
           <div class="form-actions">
             <button type="submit" class="btn btn-primary" :disabled="receiptBusy">
               {{ receiptBusy ? '提交中...' : '提交回执' }}
@@ -877,7 +1108,7 @@ function handleDownloadReport() {
     <section class="card panel" aria-labelledby="summary-title">
       <h2 id="summary-title" class="panel-title">汇总与周报</h2>
       <p class="panel-desc">
-        GET /api/tasks/task-books/{id}/summary 与 /weekly-report：展示汇总指标、回执摘要与 Markdown 周报原文。
+        输入任务书编号，查看完成情况汇总和回执摘要，并可以直接下载 Markdown 格式的周报。
       </p>
 
       <div v-if="summaryError" class="error-banner" role="alert">
@@ -887,7 +1118,7 @@ function handleDownloadReport() {
 
       <form class="query-bar" @submit.prevent="handleSummary">
         <div class="field">
-          <label class="field-label" for="summary-book">bookId</label>
+          <label class="field-label" for="summary-book">任务书编号</label>
           <input
             id="summary-book"
             v-model="summaryBookId"
@@ -895,7 +1126,7 @@ function handleDownloadReport() {
             type="number"
             min="1"
             required
-            aria-label="汇总任务书 ID"
+            aria-label="汇总任务书编号"
           />
         </div>
         <div class="form-actions">
@@ -907,28 +1138,28 @@ function handleDownloadReport() {
 
       <div v-if="summaryResult" class="summary-result" role="status">
         <dl class="meta-grid">
-          <div class="meta-item"><dt>total</dt><dd class="font-mono">{{ summaryResult.total }}</dd></div>
+          <div class="meta-item"><dt>任务总数</dt><dd class="font-mono">{{ summaryResult.total }}</dd></div>
           <div class="meta-item">
-            <dt>doneCount</dt>
+            <dt>已完成</dt>
             <dd class="font-mono">{{ summaryResult.doneCount }}</dd>
           </div>
           <div class="meta-item">
-            <dt>completionRate</dt>
+            <dt>完成率</dt>
             <dd class="font-mono">{{ formatRate(summaryResult.completionRate) }}</dd>
           </div>
           <div class="meta-item">
-            <dt>overdueCount</dt>
+            <dt>逾期数</dt>
             <dd class="font-mono">{{ summaryResult.overdueCount }}</dd>
           </div>
         </dl>
 
-        <h3 class="sub-title">回执摘要（receiptSummary）</h3>
+        <h3 class="sub-title">回执摘要</h3>
         <p v-if="!receiptRows(summaryResult).length" class="empty-hint">暂无回执记录</p>
         <div v-else class="table-scroll">
           <table class="dense-table">
             <thead>
               <tr>
-                <th>assigneeId</th>
+                <th>处理人编号</th>
                 <th>序号</th>
                 <th>回执文本</th>
               </tr>
@@ -950,8 +1181,11 @@ function handleDownloadReport() {
       </div>
       <div v-if="reportResult" class="report-result">
         <div class="report-header">
-          <h3 class="sub-title">周报 Markdown（bookId={{ reportBookId }}）</h3>
-          <button type="button" class="btn" @click="handleDownloadReport">下载 Markdown</button>
+          <h3 class="sub-title">周报 Markdown（任务书编号 {{ reportBookId }}）</h3>
+          <div class="form-actions">
+            <span class="form-hint">可直接下载提交</span>
+            <button type="button" class="btn" @click="handleDownloadReport">下载 Markdown</button>
+          </div>
         </div>
         <pre class="report-text font-mono">{{ reportResult }}</pre>
       </div>
@@ -1249,6 +1483,65 @@ function handleDownloadReport() {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
   min-width: 0;
+}
+
+.items-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.item-table td {
+  vertical-align: middle;
+  white-space: normal;
+}
+
+.item-table td .field-input {
+  min-height: 34px;
+  padding: 6px 10px;
+  font-size: 13px;
+}
+
+.item-table td:nth-child(2) .field-input,
+.item-table td:nth-child(3) .field-input {
+  min-width: 130px;
+}
+
+.item-table td:nth-child(4) .field-input {
+  min-width: 110px;
+}
+
+.row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.btn-sm {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.advanced-box {
+  margin-top: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background);
+}
+
+.advanced-box summary {
+  cursor: pointer;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.advanced-box[open] summary {
+  margin-bottom: 10px;
 }
 
 .font-mono {

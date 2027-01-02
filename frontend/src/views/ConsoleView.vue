@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
+import { fetchMe } from '../api/auth'
 import {
   createConsoleUser,
   getConsoleApprovals,
@@ -8,16 +9,64 @@ import {
   getConsoleUsers,
   setConsoleUserStatus,
 } from '../api/console'
+import { getProfile } from '../api/me'
 import EvalPanel from '../components/EvalPanel.vue'
 import BaseSelect from '../components/ui/BaseSelect.vue'
 
 const TIER_LABELS = { TOP: '顶级', UPPER: '上级', LOWER: '下级' }
 const tierOptions = [
-  { value: 'UPPER', label: '上级（UPPER）' },
-  { value: 'LOWER', label: '下级（LOWER）' },
+  { value: 'UPPER', label: '上级' },
+  { value: 'LOWER', label: '下级' },
 ]
 const STATUS_LABELS = { ACTIVE: '启用', DISABLED: '停用' }
 const APPROVAL_STATUS_LABELS = { PENDING: '待审批', APPROVED: '已通过', REJECTED: '已拒绝' }
+const ROLE_LABELS = {
+  CEO: '总经理',
+  VP: '副总经理',
+  DEPT_MANAGER: '部门经理',
+  STAFF: '普通员工',
+  ADMIN: '管理员',
+  TOP_ADMIN: '顶级管理员',
+}
+const APPLY_TYPE_LABELS = {
+  ROLE: '角色申请',
+  DEPT: '部门申请',
+  POSITION: '岗位申请',
+}
+const AUDIT_ACTION_LABELS = {
+  ACL_EXPIRE: '回收过期授权',
+  APPROVAL_DECIDE: '审批处理',
+  CLASSIFY: '文档分类',
+  CLASSIFY_UNCERTAIN: '分类待确认',
+  CROSS_SCOPE_READ: '跨范围查看',
+  DATA_EXPORT: '数据导出',
+  DISTRIBUTE: '下发文档',
+  DISTRIBUTE_DIRECTION_DENIED: '下发方向被拒绝',
+  DOCUMENT_VIEW: '查看文档',
+  FILE_UPLOAD: '上传文件',
+  LOGIN: '登录',
+  SHARE_GRANT: '授予只读权限',
+  TASK_PUBLISHED: '发布任务书',
+  TOP_ADMIN_CREATED: '创建顶级管理员',
+  TOP_DECIDE_APPROVAL: '审批处理',
+  TOP_DISTRIBUTED_ACCOUNT: '分发账号',
+  TOP_TOGGLE_USER_STATUS: '启停账号',
+  UNAUTHORIZED_ACCESS: '未授权访问',
+}
+const AUDIT_TARGET_LABELS = {
+  ACL: '授权',
+  APPROVAL: '审批单',
+  DEPT: '部门',
+  DISTRIBUTION: '下发记录',
+  DOCUMENT: '文档',
+  EXPORT: '导出申请',
+  FILE: '文件',
+  POSITION: '岗位',
+  REVIEW: '复核单',
+  ROLE: '角色',
+  TASK: '任务',
+  USER: '用户',
+}
 
 function describeError(cause) {
   const code = cause && cause.code !== undefined && cause.code !== null ? String(cause.code) : ''
@@ -46,9 +95,17 @@ function approvalStatusText(status) {
   return APPROVAL_STATUS_LABELS[status] || status || '-'
 }
 
+function applyTypeText(type) {
+  return APPLY_TYPE_LABELS[type] || type || '-'
+}
+
+function auditActionText(action) {
+  return AUDIT_ACTION_LABELS[action] || action || '-'
+}
+
 function formatRoles(roles) {
   if (!Array.isArray(roles) || !roles.length) return '-'
-  return roles.join(', ')
+  return roles.map((code) => ROLE_LABELS[code] || code).join('、')
 }
 
 function formatPayload(payload) {
@@ -62,9 +119,10 @@ function formatPayload(payload) {
 }
 
 function formatAuditTarget(row) {
-  const type = row.targetType || '-'
+  const type = row.targetType || ''
+  const label = AUDIT_TARGET_LABELS[type] || type || '对象'
   const id = row.targetId === null || row.targetId === undefined ? '-' : row.targetId
-  return `${type} #${id}`
+  return `${label} #${id}`
 }
 
 // Overview
@@ -127,6 +185,48 @@ async function loadUsers() {
   }
 }
 
+// 部门选项：来自用户列表里出现的部门编号，再结合当前登录人的部门名称
+const profileDept = ref(null)
+
+async function loadProfileDept() {
+  let source = null
+  try {
+    source = await getProfile()
+  } catch {
+    source = null
+  }
+  if (!source || source.deptId === null || source.deptId === undefined || source.deptId === '') {
+    try {
+      const me = await fetchMe()
+      if (me && typeof me === 'object') source = me
+    } catch {
+      // Ignore: fall back to dept ids collected from the user list.
+    }
+  }
+  if (!source || source.deptId === null || source.deptId === undefined || source.deptId === '') return
+  const name = typeof source.deptName === 'string' ? source.deptName.trim() : ''
+  profileDept.value = { id: String(source.deptId), name }
+}
+
+const deptOptions = computed(() => {
+  const ids = new Set()
+  for (const user of users.value) {
+    if (user && user.deptId !== null && user.deptId !== undefined && user.deptId !== '') {
+      ids.add(String(user.deptId))
+    }
+  }
+  if (profileDept.value) ids.add(profileDept.value.id)
+  const sorted = Array.from(ids).sort((a, b) => Number(a) - Number(b))
+  const options = [{ value: '', label: '不指定部门' }]
+  for (const id of sorted) {
+    const name = profileDept.value && profileDept.value.id === id ? profileDept.value.name : ''
+    options.push({ value: id, label: name ? `${name}（${id}）` : `部门 #${id}（编号 ${id}）` })
+  }
+  return options
+})
+
+const hasDeptOptions = computed(() => deptOptions.value.length > 1)
+
 // Create user form
 const form = reactive({
   username: '',
@@ -169,7 +269,7 @@ async function handleCreate() {
   let deptId = null
   if (deptText) {
     if (!/^\d+$/.test(deptText) || Number(deptText) <= 0) {
-      createError.value = validationError('部门 ID 可空，填写时须为正整数')
+      createError.value = validationError('部门编号可空，填写时须为正整数')
       return
     }
     deptId = Number(deptText)
@@ -281,6 +381,7 @@ async function refreshAll() {
 
 onMounted(() => {
   refreshAll()
+  loadProfileDept()
 })
 </script>
 
@@ -309,7 +410,7 @@ onMounted(() => {
 
       <p v-if="summaryLoading && !summary" class="empty-hint">正在加载概览数据...</p>
       <div v-else-if="summary" class="stat-grid">
-        <div v-for="item in summaryCards" :key="item.key" class="stat-card">
+        <div v-for="item in summaryCards" :key="item.key" class="ui-card stat-card">
           <span class="stat-label">{{ item.label }}</span>
           <span class="stat-value">{{ formatCount(item.value) }}</span>
         </div>
@@ -364,15 +465,26 @@ onMounted(() => {
         <div class="field-row field-row--three">
           <div class="field">
             <label class="field-label" for="cu-realname">真实姓名（可选）</label>
-            <input id="cu-realname" v-model="form.realName" class="field-input" type="text" />
+            <input id="cu-realname" v-model="form.realName" class="field-input ui-input" type="text" />
           </div>
           <div class="field">
             <label class="field-label" for="cu-tier">层级</label>
             <BaseSelect id="cu-tier" v-model="form.tier" :options="tierOptions" />
           </div>
           <div class="field">
-            <label class="field-label" for="cu-dept">部门 ID（可选）</label>
-            <input id="cu-dept" v-model="form.deptId" class="field-input" type="number" min="1" />
+            <template v-if="hasDeptOptions">
+              <label class="field-label" for="cu-dept">所属部门（可选）</label>
+              <BaseSelect
+                id="cu-dept"
+                v-model="form.deptId"
+                :options="deptOptions"
+                placeholder="不指定部门"
+              />
+            </template>
+            <template v-else>
+              <label class="field-label" for="cu-dept">部门编号（可空）</label>
+              <input id="cu-dept" v-model="form.deptId" class="field-input ui-input" type="number" min="1" placeholder="填写正整数部门编号" />
+            </template>
           </div>
         </div>
         <div class="form-actions">
@@ -458,7 +570,7 @@ onMounted(() => {
           <table class="dense-table">
             <thead>
               <tr>
-                <th>ID</th>
+                <th>编号</th>
                 <th>类型</th>
                 <th>申请人</th>
                 <th>状态</th>
@@ -469,7 +581,7 @@ onMounted(() => {
             <tbody>
               <tr v-for="item in approvals" :key="item.id">
                 <td class="font-mono">{{ item.id }}</td>
-                <td class="font-mono">{{ item.applyType || '-' }}</td>
+                <td>{{ applyTypeText(item.applyType) }}</td>
                 <td class="font-mono">{{ item.applicantId ?? '-' }}</td>
                 <td>{{ approvalStatusText(item.status) }}</td>
                 <td class="cell-wrap font-mono">{{ formatPayload(item.payload) }}</td>
@@ -486,7 +598,7 @@ onMounted(() => {
         <div class="panel-head">
           <div>
             <h2 id="console-eval-title" class="panel-title">评测</h2>
-            <p class="panel-desc">评测跑批与指标结果查看</p>
+            <p class="panel-desc">对评测集样本执行跑批并查看指标结果</p>
           </div>
         </div>
         <EvalPanel />
@@ -513,7 +625,7 @@ onMounted(() => {
           <table class="dense-table">
             <thead>
               <tr>
-                <th>ID</th>
+                <th>编号</th>
                 <th>操作人</th>
                 <th>动作</th>
                 <th>对象</th>
@@ -524,8 +636,8 @@ onMounted(() => {
               <tr v-for="row in auditRows" :key="row.id">
                 <td class="font-mono">{{ row.id }}</td>
                 <td class="font-mono">{{ row.operatorId ?? '-' }}</td>
-                <td class="font-mono">{{ row.action }}</td>
-                <td class="font-mono">{{ formatAuditTarget(row) }}</td>
+                <td>{{ auditActionText(row.action) }}</td>
+                <td>{{ formatAuditTarget(row) }}</td>
                 <td class="font-mono">{{ formatTime(row.createdAt) }}</td>
               </tr>
             </tbody>

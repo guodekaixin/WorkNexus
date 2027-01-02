@@ -4,7 +4,7 @@ import { runEval } from '../api/eval'
 
 const promptVersion = ref('')
 const model = ref('')
-const holdoutOnly = ref(false)
+const frozenOnly = ref(false)
 const runBusy = ref(false)
 const runError = ref(null)
 const runResult = ref(null)
@@ -48,7 +48,7 @@ async function handleRun() {
     runResult.value = await runEval({
       promptVersion: version,
       model: modelName,
-      holdoutOnly: Boolean(holdoutOnly.value),
+      holdoutOnly: Boolean(frozenOnly.value),
     })
   } catch (cause) {
     runError.value = describeError(cause)
@@ -77,27 +77,29 @@ async function handleRun() {
               <input
                 id="eval-version"
                 v-model="promptVersion"
-                class="field-input"
+                class="field-input ui-input"
                 type="text"
                 required
                 aria-label="提示词版本"
               />
+              <p class="field-hint">默认值即可，无需修改</p>
             </div>
             <div class="field">
               <label class="field-label" for="eval-model">评测模型</label>
               <input
                 id="eval-model"
                 v-model="model"
-                class="field-input"
+                class="field-input ui-input"
                 type="text"
                 required
                 aria-label="评测模型名"
               />
+              <p class="field-hint">默认值即可，无需修改</p>
             </div>
           </div>
           <label class="checkbox-label">
-            <input v-model="holdoutOnly" type="checkbox" />
-            仅使用 holdout 样本
+            <input v-model="frozenOnly" type="checkbox" />
+            仅使用冻结评测样本（holdout）
           </label>
           <div class="form-actions">
             <button type="submit" class="btn btn-primary" :disabled="runBusy">
@@ -256,6 +258,13 @@ async function handleRun() {
   color: var(--color-text);
   font-size: 13px;
   font-weight: 600;
+}
+
+.field-hint {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .field-input {
